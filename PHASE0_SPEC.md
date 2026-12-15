@@ -21,8 +21,10 @@ grades.csv has zero 2026-01-25 reps. No videos/, no body3d/.
 Provisional defaults in force (proposed to Conor, not yet confirmed — label every use as PROVISIONAL):
 P1 primary label = charting.csv outcome for the pose-tracked player, matched by side+jersey;
    binary win = outcome == "positive" vs neutral+negative; 3-class kept alongside.
-P2 folds = player-disjoint grouped folds (group = team+side+jersey). Not used in Phase 0 except the
-   player table must make the grouping columns available.
+P2 folds = the brief's own scheme: leave-one-year-out, player-disjoint assertion, merge years if player
+   IDs recur (Conor, 22:38 15 Dec, D12). On the one-day sample this degenerates to one fold; Phase 1+
+   must report that plainly and must not crash. Not used in Phase 0 except that the canonical tables must
+   carry year, rep_id, player_id, team, side, jersey so the grouping is available.
 P3 geometry = 2D pixel space with per-clip field-line-derived metric scale for cross-player measures;
    3D only for within-player angles/orientation. Phase 0 only audits feasibility (masks present, what
    they encode); no scale is fitted yet.
