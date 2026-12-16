@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Reproduce the pipeline from the raw data.  Raw data is read-only: nothing here writes to it.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+PY="${PY:-/mnt/project_data/shrine_venv/bin/python}"
+export PYARROW_NUM_THREADS="${PYARROW_NUM_THREADS:-2}"
+
+# Phase 0: canonicalize + audit
+"$PY" src/00_canonicalize.py
+"$PY" src/01_audit.py
