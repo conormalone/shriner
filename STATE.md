@@ -1,10 +1,13 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-16 01:00 (PM)
+Last updated: 2026-12-16 (PM, Phase 1 recovery)
 
 ## Phase
 
-Phase 0 — canonicalize + audit — **DONE** (commit pending push). Next: Phase 1 (02_preprocess.py).
+- Phase 0 — canonicalize + audit — **DONE** (commit `ab98524`).
+- Phase 1 — preprocess (`02`) — **DONE** (2026-12-16; commit on master this cycle; 31/31 tests OK).
+- **Next: Phase 2 — features (`03_features.py`) → `artifacts/features.parquet`, `feature_definitions.md`.**
+  (TASK.md step 2.) Needs its own spec (`PHASE2_SPEC.md`) and a D20 notebook.
 
 ## Done
 
@@ -14,13 +17,47 @@ Phase 0 — canonicalize + audit — **DONE** (commit pending push). Next: Phase
 - 2026-12-15 22:20 — venv on USB (`/mnt/project_data/shrine_venv`).
 - 2026-12-15 22:38 — Conor answered Q2: leave-one-year-out folds exactly as briefed (D12).
 - 2026-12-15 22:49 — Conor: body3d exists, will supply tomorrow (D18); laptop/notebook-first deliverable (D20).
-- 2026-12-16 00:56 — Phase 0 built by coder: `src/00_canonicalize.py`, `src/01_audit.py`, `tests/test_checks.py` (21 tests OK), `run_all.sh`; canonical Parquet in `artifacts/`, `outputs/numbers.json`, `outputs/audit_report.md`. PM review + validation passed.
+- 2026-12-16 00:56 — Phase 0 built: `src/00_canonicalize.py`, `src/01_audit.py`, `tests/test_checks.py`
+  (21 tests OK), `run_all.sh`; canonical Parquet in `artifacts/`, `outputs/numbers.json`,
+  `outputs/audit_report.md`. PM review + validation passed; committed `ab98524`.
+- 2026-12-16 02:45 — Phase 1 built by the previous PM (run 7f01023f): `src/02_preprocess.py`,
+  `PHASE1_SPEC.md`, 10 new tests, `run_all.sh`; wrote `artifacts/clean_trajectories.parquet` (126 MB)
+  and `artifacts/qc_report.json`, merged `preprocess` into `outputs/numbers.json`. **That PM died
+  before committing** — nothing reached git and STATE/DATA_NOTES were not updated.
+- 2026-12-16 — Phase 1 recovered by PM: inspected code + artifacts against `PHASE1_SPEC.md`, ran
+  `tests/test_checks.py` **31/31 OK (378 s)** including the 02 determinism rerun, added the missing
+  D20 notebooks (Phase 0 + Phase 1, D25), updated STATE/DATA_NOTES/README, committed + pushed.
+- 2026-12-16 17:44 — body3d sample arrived and staged at `/mnt/project_data/body3d_sample` (D24).
+
+## Phase 1 facts (from `artifacts/qc_report.json`)
+
+- Output: `artifacts/clean_trajectories.parquet` — 4,032,994 rows (2D 1,893,038 + 3D 2,139,956),
+  **no rows deleted**, 286 row groups, `drop_2d_wrist_contact` flags the 7 dropped reps.
+- Confidence cutoff = 1st percentile of finite conf: **2D 1.386719**, **3D 0.085495** (computed at
+  runtime; spec's "expected 2D ≈1.206" was an estimate — computed value stands, see D23).
+- Contact-window wrist confidence pass: 2D 0.9727 at cutoff vs 0.9980 at 0.65; **3D 0.9784 at cutoff
+  vs 0.3231 at 0.65** — a fixed 0.65 would delete ~68% of 3D contact-window wrist rows.
+- Gap fill ≤3 frames between observed frames: 2D 28,100 rows (1.484%), 3D 6,512 (0.304%).
+  `flag==2` frames in 2D: 51,019 — refilled 28,088, lost 22,931.
+- Drop rule `2d_wrist_contact_missing_gt_30pct`: 156 rep×role pairs over 78 reps with a contact clip;
+  7 breaches (OL 4, DL 3); **7/78 reps dropped (8.97%)**; 8 reps have no contact (not evaluated,
+  not dropped).
+- Bone length: 2D 1,115/1,144 series fire (projection-dominated); 3D 0/1,144 (rigid by construction).
+  `applied_as_gate=false`, `informative=false` both; nothing dropped on it.
+- Smoothing: Butterworth order 4 zero-phase, cutoffs tested [8, 12, 16]; median contact-window wrist
+  retention 8 Hz 0.927/0.891, 12 Hz 0.985/0.932, 16 Hz 0.986/0.948 (2D/3D) → **12 Hz chosen**
+  (lowest passing the 0.95 / 0.90 floors).
+- Lookahead **0.0667 s** (4 frames @ 59.9401 fps) → `early_window_margin_s` 0.3333 s; step-5 early
+  window stays at contact + 0.4 s.
+- Coverage: contact-window wrist finite share 2D 0.9011 → 0.9568 after interpolation; 3D 0.9784 → 0.9943.
+- `outputs/numbers.json` now has `meta`, `label_mapping`, `audit`, `preprocess`.
 
 ## Key facts about the data as supplied
 
 - **One day only: 2026-01-25.** 3 periods (east pp 21 reps, east run pods 27, west 1on1 38), 86 reps, 143 clips (A 89 / B 54), cameras EZ 72 / EZ2 71. 57 reps have 2 clips, 29 have 1.
 - All years in metadata (1,034 reps / 1,735 clips); pose/masks only for 2026-01-25.
-- **No `videos/` or `body3d/` in the zip** (body3d promised 2026-12-16, D18). Present: `pose2d`, `pose2d_full`, `pose3d`, `masks` (field_lines 143, end_zone 64, jersey_numbers 143).
+- **No `videos/` or `body3d/` in the zip** (body3d: sample arrived 2026-12-16, D24). Present: `pose2d`,
+  `pose2d_full`, `pose3d`, `masks` (field_lines 143, end_zone 64, jersey_numbers 143).
 - fps 59.9401 per clip, no frame gaps. Pose frames 41,153 total (median 288/clip).
 - `contact_frame` 114/143 clips (79.7%), 78/86 reps; missing 29. `rep_start`/`rep_end` missing 1 each. No snap column. contact−rep_start median 28 frames (0.467 s).
 - 2D = 23 body/feet keypoints, pixels from top-left (1280×720, y down), `score` median 4.30; cleaned track has `_flag` 0/1/2/3 = 1.809M / 9.6k / 51.0k / 23.2k. 2D-full = 133 keypoints (23 body, 68 face, 42 hands, 6 feet), raw only. 3D = 26 joints, metres, pelvis-relative, standard-size body, vertical axis **y** (head above feet, increases downward); 3D conf median 0.886.
@@ -31,18 +68,32 @@ Phase 0 — canonicalize + audit — **DONE** (commit pending push). Next: Phase
 - Player IDs: 51 resolved (OL 27 / DL 24; East 28 / West 23); 53/286 clip jersey rows blank; 32 rep-role disagreements; resolved per role 60/86 OL, 61/86 DL.
 - Labels: charting outcome 226 rows (positive 64 / neutral 36 / negative 45 / blank 81); binary defined OL 57/86, DL 57/86, both 44/86; win rates OL 0.456, DL 0.404. grades.csv 0/86 overlap.
 - field_lines masks 143/143 clips, 94.9% of frames have a line → metric scale plausible, not fitted yet [CHECK].
+- **body3d sample (D24):** one clip, `2026-01-25_west_1on1_ol_vs_dl_r037_EZ`, 287 frames; npz arrays
+  `keypoints_3d (287,2,70,3)`, `keypoints_2d`, `camera_t (287,2,3)`, `focal_length (287,2)`, `shape`,
+  `scale`, `body_pose`, `hand_pose`, `frame`; mesh `(287,2,18439,3)` float16 in `<clip>_mesh.npy`
+  (63.5 MB), `faces.npy` (36,874,3), 70 keypoint names in `keypoints(1).csv`. Staged at
+  `/mnt/project_data/body3d_sample`; zip kept. **USB free: 4.7 GB; a full day ≈ 9 GB** (143 clips).
+- Phase 1 drops 7/78 evaluated reps (8.97%) on 2D wrist contact-window missingness >30%.
 
 ## Decisions (see `DATA_NOTES.md`)
 
 - D1–D4 setup; D5 one day of pose; D6 missing videos/body3d; D7 label = charting; D8 grades unusable; D9 superseded; D10 clips-as-sequences; D11 identity problem.
 - D12 (Conor): leave-one-year-out folds exactly as briefed; handle one-year degeneration without failing.
-- D13 identity resolution; D14 label mapping PROVISIONAL_P1_v1; D15 long-table jersey/order; D16 3D pelvis origin_zero; D17 vertical axis + usable definition; D18 geometry feasibility/body3d pending; D19 swap proxy; D20 laptop/notebook-first; D21 bone-length check.
+- D13 identity resolution; D14 label mapping PROVISIONAL_P1_v1; D15 long-table jersey/order; D16 3D pelvis origin_zero; D17 vertical axis + usable definition; D18 geometry feasibility/body3d pending (update: sample received 2026-12-16); D19 swap proxy; D20 laptop/notebook-first; D21 bone-length check; D22 Phase 0 validation.
+- D23 Phase 1 preprocessing result (cutoffs, drops, smoothing 12 Hz, lookahead); D24 body3d sample received + disk flag; D25 D20 notebooks for Phases 0–1 (gap closed).
 
 ## Open with Conor
 
-- P1 label mapping (provisional in force); P3 geometry (body3d expected 2026-12-16 — may change the cross-player geometry plan).
+- **P1 label mapping** (provisional `PROVISIONAL_P1_v1` in force).
+- **body3d:** sample received (D24). Is the full day coming? If yes, disk (4.7 GB free vs ~9 GB) needs a
+  decision; geometry / shared frame is the next cycle's design question (D7/D18).
+- **P3 geometry:** 2D pixels + field-line scale, or now body3d shared frame — Conor's call; do not bake
+  in a 2D-only design.
 
 ## Next
 
-- Phase 1: 02_preprocess.py — confidence cut from observed distribution, bone-length invariance check, gap fill ≤3 frames, never drop contact-window frames wholesale, Butterworth 8/12/16 Hz, outputs `artifacts/clean_trajectories.parquet`, `artifacts/qc_report.json`.
-- Laptop path: add a self-contained, Windows-safe notebook for each phase (D20).
+- Phase 2: `03_features.py` — contact definition, opponent body frame, OL/DL feature vectors, ~100 ms
+  bins, z-score per role inside training folds only, objective outcomes; outputs
+  `artifacts/features.parquet`, `feature_definitions.md`, `outputs/numbers.json["features"]`.
+  PM writes `PHASE2_SPEC.md` first. Include the D20 notebook in that phase's scope.
+- Keep the D12 fold handling: leave-one-year-out, no crash on one year.

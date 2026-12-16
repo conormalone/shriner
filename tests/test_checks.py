@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -484,6 +485,428 @@ class TestDeterminism(unittest.TestCase):
             self.assertEqual(a["label_mapping"], b["label_mapping"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+CLEAN_COLS = [
+    "source", "clip_id", "rep_id", "year", "player", "role", "player_id", "frame_idx",
+    "t_ms", "t_rel_contact_ms", "keypoint", "x", "y", "z", "x_smooth", "y_smooth",
+    "z_smooth", "conf", "observed", "interpolated", "drop_2d_wrist_contact",
+]
+CLEAN = ART / "clean_trajectories.parquet"
+QC_REPORT = ART / "qc_report.json"
+
+
+def _kp_orders():
+    keypoints = pd.read_csv(RAW / "keypoints.csv").sort_values("index")
+    kp2d = keypoints[keypoints["body_and_feet"] == 1]["name"].astype(str).tolist()
+    kp3d = pd.read_csv(RAW / "joints3d.csv")["name"].astype(str).tolist()
+    return kp2d, kp3d
+
+
+def _expected_interp_mask(obs):
+    """Independent implementation of the <=3-frame gap rule for one series."""
+    obs = np.asarray(obs, dtype=bool)
+    n = obs.size
+    interp = np.zeros(n, dtype=bool)
+    idx = np.flatnonzero(obs)
+    for a, b in zip(idx[:-1], idx[1:]):
+        g = int(b - a - 1)
+        if 0 < g <= 3:
+            interp[a + 1:b] = True
+    return interp
+
+
+def _tables_equal_nan(a, b):
+    """Schema + logical equality; float columns compared NaN-aware (Arrow equals treats NaN != NaN)."""
+    if a.schema.names != b.schema.names or a.num_rows != b.num_rows:
+        return False
+    for i in range(a.num_columns):
+        ca, cb = a.column(i), b.column(i)
+        if not ca.type.equals(cb.type):
+            return False
+        if pa.types.is_floating(ca.type):
+            xa = np.asarray(ca.to_numpy())
+            xb = np.asarray(cb.to_numpy())
+            if not np.array_equal(xa, xb, equal_nan=True):
+                return False
+        elif not ca.equals(cb):
+            return False
+    return True
+
+
+class TestPhase1(unittest.TestCase):
+    def test_clean_exists_schema_counts(self):
+        self.assertTrue(CLEAN.exists(), f"missing {CLEAN}")
+        schema = pq.read_schema(CLEAN)
+        self.assertEqual(schema.names, CLEAN_COLS)
+        types = {f.name: f.type for f in schema}
+        for name in ("source", "clip_id", "keypoint"):
+            self.assertTrue(pa.types.is_dictionary(types[name]), name)
+            self.assertTrue(pa.types.is_string(types[name].value_type), name)
+        expected = {
+            "rep_id": pa.string(), "year": pa.int16(), "player": pa.string(),
+            "role": pa.string(), "player_id": pa.string(), "frame_idx": pa.int32(),
+            "t_ms": pa.float32(), "t_rel_contact_ms": pa.float32(), "x": pa.float32(),
+            "y": pa.float32(), "z": pa.float32(), "x_smooth": pa.float32(),
+            "y_smooth": pa.float32(), "z_smooth": pa.float32(), "conf": pa.float32(),
+            "observed": pa.bool_(), "interpolated": pa.bool_(),
+            "drop_2d_wrist_contact": pa.bool_(),
+        }
+        for name, t in expected.items():
+            self.assertEqual(types[name], t, f"dtype mismatch for {name}")
+        n2 = pq.ParquetFile(ART / "pose2d.parquet").metadata.num_rows
+        n3 = pq.ParquetFile(ART / "pose3d.parquet").metadata.num_rows
+        self.assertEqual(pq.ParquetFile(CLEAN).metadata.num_rows, n2 + n3)
+        src = pd.read_parquet(CLEAN, columns=["source"])["source"].astype(str).value_counts()
+        self.assertEqual(int(src.get("2d", 0)), n2)
+        self.assertEqual(int(src.get("3d", 0)), n3)
+        # sorted order and no duplicate keys
+        t = pd.read_parquet(CLEAN, columns=["source", "clip_id", "player", "frame_idx", "keypoint"])
+        kp2d, kp3d = _kp_orders()
+        clips_sorted = sorted(t["clip_id"].astype(str).unique().tolist())
+        src_code = (t["source"].astype(str).to_numpy() == "3d").astype(np.int64)
+        clip_code = pd.Categorical(t["clip_id"].astype(str), categories=clips_sorted).codes.astype(np.int64)
+        pl_code = (t["player"].astype(str).to_numpy() == "offense").astype(np.int64)
+        kps = t["keypoint"].astype(str)
+        m2 = {k: i for i, k in enumerate(kp2d)}
+        m3 = {k: i for i, k in enumerate(kp3d)}
+        r2 = kps.map(m2).fillna(-1).to_numpy().astype(np.int64)
+        r3 = kps.map(m3).fillna(-1).to_numpy().astype(np.int64)
+        rank = np.where(src_code == 0, r2, r3)
+        self.assertTrue((rank >= 0).all())
+        max_f = int(t["frame_idx"].max()) + 1
+        key = ((((src_code * len(clips_sorted) + clip_code) * 2 + pl_code) * max_f
+                + t["frame_idx"].to_numpy().astype(np.int64)) * 64 + rank)
+        self.assertTrue((np.diff(key) > 0).all(), "clean_trajectories not sorted or has duplicate keys")
+
+    def test_no_frames_dropped(self):
+        clips = pd.read_parquet(ART / "clips.parquet").sort_values("clip_id").reset_index(drop=True)
+        clips_sorted = clips["clip_id"].astype(str).tolist()
+        clip_code_pos = {c: i for i, c in enumerate(clips_sorted)}
+        for src, name, nkp in (("2d", "pose2d.parquet", 23), ("3d", "pose3d.parquet", 26)):
+            canon = pd.read_parquet(ART / name, columns=["clip_id", "player"])
+            clean = pd.read_parquet(CLEAN, columns=["source", "clip_id", "player"])
+            clean = clean[clean["source"].astype(str) == src]
+            gc = canon.groupby(["clip_id", "player"]).size().sort_index()
+            gn = clean.groupby(["clip_id", "player"]).size().sort_index()
+            self.assertEqual(len(gc), len(gn))
+            gn = gn.reindex(gc.index)
+            self.assertTrue((gc.to_numpy() == gn.to_numpy()).all(), f"per clip/player count differs ({src})")
+        # contact-window row counts equal n_window_frames x 2 players x n_keypoints
+        t = pd.read_parquet(CLEAN, columns=["source", "clip_id", "frame_idx"])
+        clips = clips.reset_index(drop=True)
+        contact = clips["contact_frame"].to_numpy(dtype=np.float64)
+        fps = clips["fps"].to_numpy(dtype=np.float64)
+        first = clips["pose_first_frame"].to_numpy(dtype=np.int64)
+        nfr = clips["n_frames_pose"].to_numpy(dtype=np.int64)
+        w = np.round(0.5 * fps).astype(np.int64)
+        src_code = (t["source"].astype(str).to_numpy() == "3d").astype(np.int64)
+        clip_code = pd.Categorical(t["clip_id"].astype(str), categories=clips_sorted).codes.astype(np.int64)
+        fr = t["frame_idx"].to_numpy().astype(np.int64)
+        has = np.isfinite(contact)
+        lo_f = np.maximum(contact, first.astype(np.float64))
+        hi_f = np.minimum(contact + w, first + nfr - 1)
+        inwin = (has[clip_code] & (fr >= contact[clip_code]) & (fr <= (contact + w)[clip_code])
+                 & (fr >= first[clip_code]) & (fr <= (first + nfr - 1)[clip_code]))
+        got = np.bincount(src_code * len(clips_sorted) + clip_code, weights=inwin.astype(np.float64),
+                          minlength=2 * len(clips_sorted)).astype(np.int64)
+        expected = np.zeros(2 * len(clips_sorted), dtype=np.int64)
+        n_win = np.where(has, hi_f - lo_f + 1, 0).astype(np.int64)
+        n_win = np.maximum(n_win, 0)
+        for si, nk in ((0, 23), (1, 26)):
+            expected[si * len(clips_sorted):(si + 1) * len(clips_sorted)] = n_win * 2 * nk
+        self.assertTrue((got == expected).all(), "contact-window rows are not complete")
+
+    def test_observed_and_interpolation_rules(self):
+        qc = json.loads(QC_REPORT.read_text())
+        cut2 = qc["preprocess"]["confidence"]["by_source"]["2d"]["cutoff"]
+        cut3 = qc["preprocess"]["confidence"]["by_source"]["3d"]["cutoff"]
+        clips = pd.read_parquet(ART / "clips.parquet").sort_values("clip_id").reset_index(drop=True)
+        clips = clips[clips["contact_frame"].notna()].head(3)
+        self.assertGreaterEqual(len(clips), 3)
+        kp2d, kp3d = _kp_orders()
+        for src, name, kps, cut in (("2d", "pose2d.parquet", kp2d, cut2),
+                                    ("3d", "pose3d.parquet", kp3d, cut3)):
+            for _, c in clips.iterrows():
+                cid = str(c["clip_id"])
+                first = int(c["pose_first_frame"])
+                frames = np.arange(first, first + int(c["n_frames_pose"]))
+                idx = pd.MultiIndex.from_product([["defense", "offense"], frames, kps],
+                                                 names=["player", "frame_idx", "keypoint"])
+                canon = pd.read_parquet(ART / name, columns=["clip_id", "player", "frame_idx", "keypoint",
+                                                              "x", "y", "conf", "flag"] if src == "2d" else
+                                      ["clip_id", "player", "frame_idx", "keypoint", "x", "y", "z", "conf"])
+                canon = canon[canon["clip_id"].astype(str) == cid]
+                canon = canon.set_index(["player", "frame_idx", "keypoint"]).reindex(idx)
+                clean = pd.read_parquet(CLEAN, filters=[("source", "==", src), ("clip_id", "==", cid)])
+                clean = clean.set_index(["player", "frame_idx", "keypoint"]).reindex(idx)
+                finite_xy = np.isfinite(canon["x"].to_numpy()) & np.isfinite(canon["y"].to_numpy())
+                if src == "2d":
+                    flag = canon["flag"].to_numpy()
+                    obs = np.isin(flag, [0, 1]) & (canon["conf"].to_numpy() >= cut) & finite_xy
+                else:
+                    obs = ((canon["conf"].to_numpy() >= cut) & finite_xy
+                           & np.isfinite(canon["z"].to_numpy()))
+                obs = obs.reshape(2, len(frames), len(kps))
+                obs_c = clean["observed"].to_numpy(dtype=bool)
+                self.assertTrue((obs.reshape(-1) == obs_c.reshape(-1)).all(), f"observed mask differs {src} {cid}")
+                # independent interpolation mask per series
+                exp = np.zeros_like(obs)
+                nobs, nfr, nk = obs.shape
+                for p in range(nobs):
+                    for k in range(nk):
+                        exp[p, :, k] = _expected_interp_mask(obs[p, :, k])
+                interp_c = clean["interpolated"].to_numpy(dtype=bool).reshape(obs.shape)
+                self.assertTrue((exp == interp_c).all(), f"interpolated mask differs {src} {cid}")
+                valid = obs | exp
+                x = clean["x"].to_numpy(dtype=np.float64).reshape(obs.shape)
+                self.assertTrue((np.isfinite(x) == valid).all(), "x finite != observed|interpolated")
+                if src == "3d":
+                    z = clean["z"].to_numpy(dtype=np.float64).reshape(obs.shape)
+                    self.assertTrue((np.isfinite(z) == valid).all())
+                # interpolation never at a series edge and never inside a gap > 3
+                for p in range(nobs):
+                    for k in range(nk):
+                        o = obs[p, :, k]
+                        it = exp[p, :, k]
+                        if it.any():
+                            ii = np.flatnonzero(it)
+                            idxs = np.flatnonzero(o)
+                            self.assertGreater(int(ii.min()), 0)
+                            self.assertLess(int(ii.max()), o.size - 1)
+                            self.assertLess(int(idxs[0]), int(ii.min()))
+                            self.assertGreater(int(idxs[-1]), int(ii.max()))
+
+    def test_smoothing_recompute(self):
+        from scipy.signal import butter, filtfilt
+        qc = json.loads(QC_REPORT.read_text())
+        chosen = qc["preprocess"]["smoothing"]["chosen_cutoff_hz"]
+        clips = pd.read_parquet(ART / "clips.parquet").sort_values("clip_id").reset_index(drop=True)
+        c = clips.iloc[0]
+        cid = str(c["clip_id"])
+        fps = float(c["fps"])
+        for src, kp, dims in (("2d", "left_wrist", ("x", "y")), ("3d", "left_wrist", ("x", "y", "z"))):
+            t = pd.read_parquet(CLEAN, filters=[("source", "==", src), ("clip_id", "==", cid)])
+            t = t[(t["player"] == "offense") & (t["keypoint"] == kp)].sort_values("frame_idx")
+            self.assertGreater(len(t), 16)
+            b, a = butter(4, chosen / (fps / 2.0), btype="low")
+            for dim in dims:
+                y = t[dim].to_numpy(dtype=np.float64)
+                ys = t[f"{dim}_smooth"].to_numpy(dtype=np.float64)
+                finite = np.isfinite(y)
+                self.assertTrue((np.isfinite(ys) == finite).all(), "smooth NaN mask differs")
+                idx = np.flatnonzero(finite)
+                yf = np.interp(np.arange(y.size), idx, y[idx])
+                ref = filtfilt(b, a, yf)
+                ref[~finite] = np.nan
+                ok = finite
+                self.assertLessEqual(float(np.max(np.abs(ref[ok] - ys[ok]))), 1e-3,
+                                     f"smoothing mismatch {src} {dim}")
+                self.assertTrue(np.isfinite(ys[finite]).all())
+                self.assertGreater(float(np.max(np.abs(ys[ok] - y[ok]))), 1e-6, "smoothing is a no-op")
+                np.testing.assert_allclose(np.isfinite(ys).mean(), np.isfinite(y).mean(), atol=1e-12)
+
+    def test_qc_report_and_numbers(self):
+        bad = []
+
+        def _reject(x):
+            bad.append(x)
+            return None
+
+        qc = json.loads(QC_REPORT.read_text(), parse_constant=_reject)
+        self.assertEqual(bad, [], "qc_report.json has non-finite literals")
+        self.assertIn("meta", qc)
+        self.assertIn("preprocess", qc)
+        pre = qc["preprocess"]
+        for k in ("definition", "confidence", "bone_length", "interpolation", "drops",
+                  "smoothing", "coverage", "qc_notes"):
+            self.assertIn(k, pre)
+        d = json.loads((OUT / "numbers.json").read_text(), parse_constant=_reject)
+        self.assertEqual(bad, [], "numbers.json has non-finite literals")
+        self.assertEqual(json.dumps(d["preprocess"], sort_keys=True),
+                         json.dumps(pre, sort_keys=True))
+        self.assertIn("audit", d)
+        self.assertIn("label_mapping", d)
+        for b in AUDIT_BLOCKS:
+            self.assertIn(b, d["audit"])
+        self.assertEqual(d["audit"]["inventory"]["n_reps"], 86)
+        self.assertEqual(d["audit"]["inventory"]["n_clips"], 143)
+        self.assertEqual(d["label_mapping"]["version"], "PROVISIONAL_P1_v1")
+
+    def test_cutoffs_and_preservation(self):
+        qc = json.loads(QC_REPORT.read_text())["preprocess"]
+        for src, name in (("2d", "pose2d.parquet"), ("3d", "pose3d.parquet")):
+            conf = pd.read_parquet(ART / name, columns=["conf"])["conf"].to_numpy(dtype=np.float64)
+            conf = conf[np.isfinite(conf)]
+            cut = float(np.quantile(conf, 0.01))
+            self.assertAlmostEqual(qc["confidence"]["by_source"][src]["cutoff"], cut, delta=1e-6)
+            self.assertAlmostEqual(qc["confidence"]["by_source"][src]["quantiles"]["q01"], cut, delta=1e-6)
+        sm = qc["smoothing"]
+        self.assertEqual(list(sm["cutoffs_tested"]), [8, 12, 16])
+        self.assertIn(sm["chosen_cutoff_hz"], sm["cutoffs_tested"])
+        for c in ("8", "12", "16"):
+            for src in ("2d", "3d"):
+                e = sm["table"][c][src]
+                self.assertGreater(e["n_series"], 0)
+                floor = 0.95 if src == "2d" else 0.90
+                self.assertEqual(bool(e["passes"]), bool(e["median_peak_retention_contact"] is not None
+                                                           and e["median_peak_retention_contact"] >= floor))
+                self.assertEqual(sm["passes"][c][src], e["passes"])
+        passing = [int(c) for c in ("8", "12", "16")
+                   if sm["passes"][c]["2d"] and sm["passes"][c]["3d"]]
+        expected_chosen = min(passing) if passing else 16
+        self.assertEqual(sm["chosen_cutoff_hz"], expected_chosen)
+        self.assertLess(sm["lookahead_s"], 0.4)
+        self.assertGreater(sm["early_window_margin_s"], 0)
+        self.assertAlmostEqual(sm["early_window_margin_s"], 0.4 - sm["lookahead_s"], delta=1e-6)
+        self.assertEqual(sm["early_window_end_s"], 0.4)
+
+    def test_drops_rule(self):
+        qc = json.loads(QC_REPORT.read_text())["preprocess"]
+        drops = qc["drops"]
+        clips = pd.read_parquet(ART / "clips.parquet")
+        w_map = {str(r.clip_id): int(np.round(0.5 * float(r.fps))) for r in clips.itertuples()}
+        contact_map = {str(r.clip_id): (float(r.contact_frame) if pd.notna(r.contact_frame) else np.nan)
+                       for r in clips.itertuples()}
+        t = pq.read_table(CLEAN, columns=["source", "clip_id", "rep_id", "role", "frame_idx", "x", "y"],
+                          filters=[("source", "==", "2d"),
+                                   ("keypoint", "in", ["left_wrist", "right_wrist"])]).to_pandas()
+        has = t["clip_id"].astype(str).map(contact_map)
+        t = t[has.notna()].copy()
+        t["contact"] = has[has.notna()].to_numpy()
+        t["w"] = t["clip_id"].astype(str).map(w_map).to_numpy()
+        t = t[(t["frame_idx"] >= t["contact"]) & (t["frame_idx"] <= t["contact"] + t["w"])]
+        present = np.isfinite(t["x"].to_numpy()) & np.isfinite(t["y"].to_numpy())
+        t = t.assign(_present=present)
+        g = t.groupby(["rep_id", "role"]).agg(n_frames=("x", "size"), n_present=("_present", "sum"))
+        g["missing_share"] = 1.0 - g["n_present"] / g["n_frames"]
+        breach = g[g["missing_share"] > 0.30]
+        rep_rule = drops["rules"][0]
+        reported = {(b["rep_id"], b["role"]): (b["n_frames"], b["n_present"], b["missing_share"])
+                    for b in rep_rule["breaches"]}
+        self.assertEqual(set(reported.keys()), set(breach.index.tolist()))
+        for key, row in breach.iterrows():
+            nf, npr, ms = reported[key]
+            self.assertEqual((nf, npr), (int(row["n_frames"]), int(row["n_present"])))
+            self.assertAlmostEqual(ms, float(row["missing_share"]), delta=1e-6)
+        self.assertEqual(rep_rule["n_rep_roles_evaluated"], int(len(g)))
+        self.assertEqual(rep_rule["n_rep_roles_breach"], int(len(breach)))
+        union = sorted({r for r, _ in breach.index.tolist()})
+        self.assertEqual(rep_rule["n_reps_dropped"], len(union))
+        self.assertEqual(sorted(drops["dropped_reps"]), union)
+        self.assertEqual(len(drops["rules"]), 1)
+        self.assertEqual(drops["rows_dropped_on_confidence"], 0)
+        self.assertEqual(drops["rows_dropped_on_bone_length"], 0)
+        d = pd.read_parquet(CLEAN, columns=["rep_id", "drop_2d_wrist_contact"])
+        flagged = sorted(d.loc[d["drop_2d_wrist_contact"].astype(bool), "rep_id"].astype(str).unique().tolist())
+        self.assertEqual(flagged, union)
+        per_rep = d.groupby(d["rep_id"].astype(str))["drop_2d_wrist_contact"].nunique()
+        self.assertTrue((per_rep == 1).all(), "drop flag not constant within a rep")
+
+    def test_bone_length_diagnostic(self):
+        qc = json.loads(QC_REPORT.read_text())["preprocess"]
+        bl = qc["bone_length"]
+        for src in ("2d", "3d"):
+            self.assertFalse(bl[src]["applied_as_gate"])
+            self.assertFalse(bl[src]["informative"])
+            self.assertEqual(len(bl[src]["measures"]), 4)
+            for m in ("upper_arm_left", "upper_arm_right", "forearm_left", "forearm_right"):
+                self.assertIn(m, bl[src]["measures"])
+                mm = bl[src]["measures"][m]
+                self.assertGreater(mm["n_series"], 0)
+                self.assertIn("share_series_firing", mm)
+        self.assertEqual(sum(bl["3d"]["measures"][m]["n_series_firing"] for m in bl["3d"]["measures"]), 0)
+        fire2 = sum(bl["2d"]["measures"][m]["n_series_firing"] for m in bl["2d"]["measures"])
+        self.assertGreater(fire2, 0)
+        self.assertIn("rep_level", bl["2d"])
+        self.assertIn("rep_level", bl["3d"])
+        self.assertEqual(qc["drops"]["rows_dropped_on_bone_length"], 0)
+
+    @unittest.skipIf(os.environ.get("SKIP_DETERMINISM") == "1", "SKIP_DETERMINISM=1")
+    def test_02_deterministic(self):
+        tmp = Path(tempfile.mkdtemp(prefix="shrine_det02_"))
+        tmp_art = tmp / "artifacts"
+        tmp_out = tmp / "outputs"
+        tmp_art.mkdir()
+        tmp_out.mkdir()
+        try:
+            for n in ("pose2d.parquet", "pose3d.parquet", "clips.parquet", "reps.parquet"):
+                src_p = ART / n
+                dst_p = tmp_art / n
+                try:
+                    os.symlink(src_p, dst_p)
+                except OSError:
+                    shutil.copy2(src_p, dst_p)
+            env = dict(os.environ)
+            env["SHRINE_ARTIFACTS"] = str(tmp_art)
+            env["SHRINE_OUTPUTS"] = str(tmp_out)
+            env["SHRINE_RAW"] = str(RAW)
+            r = subprocess.run([PY, str(REPO / "src/02_preprocess.py"), "--no-stamp"], cwd=str(REPO),
+                               env=env, capture_output=True, text=True, timeout=1800)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            a = json.loads(QC_REPORT.read_text())["preprocess"]
+            b = json.loads((tmp_art / "qc_report.json").read_text())["preprocess"]
+            ha = hashlib.sha256(json.dumps(a, sort_keys=True).encode()).hexdigest()
+            hb = hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
+            self.assertEqual(ha, hb, "preprocess block differs between runs")
+            self.assertTrue(_tables_equal_nan(pq.read_table(CLEAN),
+                                               pq.read_table(tmp_art / "clean_trajectories.parquet")),
+                            "clean_trajectories differs between runs")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_windows_safe_source(self):
+        text = (REPO / "src/02_preprocess.py").read_text()
+        self.assertIsNone(re.search(r"\b(?:import|from)\s+(?:fcntl|pwd|termios)\b", text))
+        self.assertNotIn("os.fork", text)
+        self.assertNotIn("/proc", text)
+        i = text.find("import resource")
+        self.assertGreaterEqual(i, 0)
+        self.assertIn("try:", text[max(0, i - 200):i])
+        self.assertIn("except", text[i:i + 300])
+
+    def test_notebooks_exist_and_valid(self):
+        names = ["01_phase0_canonicalize_audit.ipynb", "02_phase1_preprocess.ipynb"]
+        for name in names:
+            path = REPO / "notebooks" / name
+            self.assertTrue(path.exists(), f"missing notebook {path}")
+            nb = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(nb.get("nbformat"), 4, f"{name}: nbformat must be 4")
+            cells = nb.get("cells", [])
+            self.assertIsInstance(cells, list, f"{name}: cells must be a list")
+            md = [c for c in cells if c.get("cell_type") == "markdown"]
+            code = [c for c in cells if c.get("cell_type") == "code"]
+            self.assertGreaterEqual(len(md), 1, f"{name}: needs at least 1 markdown cell")
+            self.assertGreaterEqual(len(code), 4, f"{name}: needs at least 4 code cells")
+            for i, cell in enumerate(code):
+                self.assertEqual(cell.get("outputs", []), [],
+                                 f"{name} code cell {i}: outputs must be cleared")
+
+    def test_notebooks_plain_python_and_tokens(self):
+        expected = {
+            "01_phase0_canonicalize_audit.ipynb": ["00_canonicalize.py", "01_audit.py"],
+            "02_phase1_preprocess.ipynb": ["02_preprocess.py"],
+        }
+        for name, scripts in expected.items():
+            path = REPO / "notebooks" / name
+            self.assertTrue(path.exists(), f"missing notebook {path}")
+            nb = json.loads(path.read_text(encoding="utf-8"))
+            code = [c for c in nb.get("cells", []) if c.get("cell_type") == "code"]
+            sources = ["".join(c.get("source", [])) for c in code]
+            for i, src in enumerate(sources):
+                compile(src, f"{name}:code{i}", "exec")
+                self.assertNotIn("%", src, f"{name} code cell {i}: percent token (magic or format)")
+                self.assertNotIn("!", src, f"{name} code cell {i}: exclamation token (shell or magic)")
+                self.assertIsNone(re.search(r"\b(?:fcntl|pwd|termios)\b", src),
+                                  f"{name} code cell {i}: POSIX-only module")
+                self.assertNotIn("os.fork", src, f"{name} code cell {i}: os.fork")
+                self.assertNotIn("/proc", src, f"{name} code cell {i}: /proc")
+                self.assertNotIn("shell=True", src, f"{name} code cell {i}: shell=True")
+            joined = "\n".join(sources)
+            for script in scripts:
+                self.assertIn(script, joined, f"{name}: does not name {script}")
+            for token in ("SHRINE_RAW", "SHRINE_ARTIFACTS", "SHRINE_OUTPUTS", "sys.executable"):
+                self.assertIn(token, joined, f"{name}: does not reference {token}")
 
 
 if __name__ == "__main__":

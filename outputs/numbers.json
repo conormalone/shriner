@@ -41796,5 +41796,481 @@
    "Long pose tables carry the clip-level jersey reading from jerseys.csv (NaN where blank); reps.parquet carries the rep-level resolved jersey and player_id; pose/boxes player_id is the rep-level resolved id (NULL when unresolved).",
    "Identity-swap evidence is a PROXY only (no ground-truth identity in the release): 113/143 clips have >=1 suspect frame [CHECK]; the one-frame jump criterion detected 0 frames (uninformative), crossing detected 415."
   ]
+ },
+ "preprocess": {
+  "definition": {
+   "frame_grid": "per clip integer frames pose_first_frame..pose_last_frame (n_frames_pose); each clip x player x keypoint reindexed onto that grid (missing rows -> NaN); the published table has one row per canonical (source, clip, player, frame, keypoint): no frames added or removed",
+   "observed_2d": "flag in {0,1} AND conf >= cutoff_2d AND x,y finite (flag==2 tracker fill and flag==3 are not observed)",
+   "observed_3d": "conf >= cutoff_3d AND x,y,z finite (no cleaning flag exists for 3D)",
+   "cutoff_rule": "cutoff per source = np.quantile(finite conf, 0.01, linear) over that source's finite conf over the full canonical table (not a fixed number)",
+   "interpolation": "per (clip, player, keypoint) series after the confidence gate: linear interpolation in frame index only for runs of <= 3 consecutive missing frames strictly between two observed frames; no extrapolation at series edges; no fill across a gap > 3 frames; filled frames get interpolated=True; observed frames observed=True, interpolated=False; everything else NaN (observed=False, interpolated=False); the tracker's flag==2 fill is treated as missing",
+   "smoothing": "4th-order zero-phase Butterworth butter(4, cutoff/(fps/2), low) + filtfilt (default padlen) applied independently to each coordinate (2D x,y; 3D x,y,z) of each (clip, player, keypoint) series after interpolation; remaining NaN gaps (>3 frames) linearly interpolated for the filter computation only (limit_direction both at edges), then filtered series re-masked to NaN wherever that coordinate is NaN; series with < 16 finite frames are skipped (*_smooth = *); conf, flag, t_ms, observed, interpolated are never smoothed",
+   "cutoff_choice_rule": "tested cutoffs = [8, 12, 16] Hz; a cutoff passes if the median per-series contact-window peak wrist-speed retention is >= 0.95 for 2D and >= 0.90 for 3D (3D pose is noisier: even 16 Hz retains only ~0.94); the chosen cutoff is the lowest cutoff that passes both; if none passes, the highest cutoff is chosen and the failure is reported, no crash.",
+   "drop_rule": "per (rep_id, role): all frames of all clips of that rep with a contact_frame, restricted to the contact window [contact, contact+round(0.5*fps)], keypoints left_wrist and right_wrist, source 2D; missing_share = 1 - (# frames with x,y finite after the <=3-frame interpolation) / (# frames); the rep is dropped if missing_share > 0.30 for at least one role.",
+   "bone_length_rule": "per (clip_id, player) series on observed frames only (post confidence gate, pre-interpolation): upper arm left/right = |shoulder - elbow|, forearm left/right = |elbow - wrist|; 2D Euclidean pixels on x,y; 3D Euclidean metres on x,y,z; per series median length, CV = std/mean, outlier share = share of observed frames with |L - median(L)|/median(L) > 0.20; a series fires if outlier share > 0.15. Diagnostic only; applied_as_gate = false.",
+   "contact_window": "frames f with contact_frame <= f <= contact_frame + round(0.5*fps); clips with contact_frame NaN have t_rel_contact_ms NaN"
+  },
+  "confidence": {
+   "by_source": {
+    "2d": {
+     "n_rows": 1893038,
+     "n_finite_conf": 1878663,
+     "quantiles": {
+      "q001": 0.797363,
+      "q01": 1.386719,
+      "q05": 2.195312,
+      "q10": 2.689453,
+      "q25": 3.501953,
+      "q50": 4.304688
+     },
+     "cutoff": 1.386719,
+     "cutoff_rule": "cutoff per source = np.quantile(finite conf, 0.01, linear) over that source's finite conf over the full canonical table (not a fixed number)",
+     "share_conf_below_cutoff": 0.009988,
+     "share_below": {
+      "0.5": 6.1e-05,
+      "0.65": 0.000361,
+      "0.9": 0.001801
+     },
+     "gate_pass_share": 0.982494
+    },
+    "3d": {
+     "n_rows": 2139956,
+     "n_finite_conf": 2125032,
+     "quantiles": {
+      "q001": 0.018498,
+      "q01": 0.085495,
+      "q05": 0.276978,
+      "q10": 0.425415,
+      "q25": 0.727539,
+      "q50": 0.88623
+     },
+     "cutoff": 0.085495,
+     "cutoff_rule": "cutoff per source = np.quantile(finite conf, 0.01, linear) over that source's finite conf over the full canonical table (not a fixed number)",
+     "share_conf_below_cutoff": 0.01,
+     "share_below": {
+      "0.5": 0.129635,
+      "0.65": 0.200711,
+      "0.9": 0.552049
+     },
+     "gate_pass_share": 0.983096
+    }
+   },
+   "contact_window_wrists": {
+    "2d": {
+     "n_rows": 14136,
+     "share_pass_cutoff": 0.972694,
+     "share_pass_0_65": 0.998019,
+     "share_pass_0_5": 0.998302
+    },
+    "3d": {
+     "n_rows": 14136,
+     "share_pass_cutoff": 0.978424,
+     "share_pass_0_65": 0.323076,
+     "share_pass_0_5": 0.475665
+    }
+   },
+   "rows_removed_by_confidence_only": {
+    "2d": {
+     "n_rows_below_cutoff": 18765,
+     "share": 0.009913
+    },
+    "3d": {
+     "n_rows_below_cutoff": 21250,
+     "share": 0.00993
+    }
+   }
+  },
+  "bone_length": {
+   "2d": {
+    "verdict": "Projection-dominated: median per-series CV across the four measures ranges 0.309-0.384; 1115/1144 series fire (share 0.9747). The +-20%/>15% rule cannot be used as a gate on 2D pixel lengths; no row or rep dropped on bone length.",
+    "informative": false,
+    "applied_as_gate": false,
+    "measures": {
+     "upper_arm_left": {
+      "n_series": 286,
+      "n_obs_frames": 78154,
+      "cv_median": 0.311178,
+      "cv_q25": 0.241468,
+      "cv_q75": 0.380386,
+      "outlier_share_median": 0.438358,
+      "outlier_share_q75": 0.574968,
+      "n_series_firing": 272,
+      "share_series_firing": 0.951049
+     },
+     "upper_arm_right": {
+      "n_series": 286,
+      "n_obs_frames": 78178,
+      "cv_median": 0.309418,
+      "cv_q25": 0.24517,
+      "cv_q75": 0.398418,
+      "outlier_share_median": 0.437599,
+      "outlier_share_q75": 0.556047,
+      "n_series_firing": 278,
+      "share_series_firing": 0.972028
+     },
+     "forearm_left": {
+      "n_series": 286,
+      "n_obs_frames": 74564,
+      "cv_median": 0.353733,
+      "cv_q25": 0.301352,
+      "cv_q75": 0.444189,
+      "outlier_share_median": 0.493106,
+      "outlier_share_q75": 0.634936,
+      "n_series_firing": 283,
+      "share_series_firing": 0.98951
+     },
+     "forearm_right": {
+      "n_series": 286,
+      "n_obs_frames": 74707,
+      "cv_median": 0.383902,
+      "cv_q25": 0.32834,
+      "cv_q75": 0.460369,
+      "outlier_share_median": 0.522442,
+      "outlier_share_q75": 0.653331,
+      "n_series_firing": 282,
+      "share_series_firing": 0.986014
+     }
+    },
+    "rep_level": {
+     "n_reps_any_clip_fires": 86,
+     "n_reps_total": 86,
+     "by_role": {
+      "OL": 86,
+      "DL": 86
+     }
+    }
+   },
+   "3d": {
+    "verdict": "Rigid by construction: median per-series CV across the four measures ranges 0.012-0.014; 0/1144 series fire (share 0.0000); 3D lengths come from a standard-size body model so the check is uninformative. No row or rep dropped on bone length.",
+    "informative": false,
+    "applied_as_gate": false,
+    "measures": {
+     "upper_arm_left": {
+      "n_series": 286,
+      "n_obs_frames": 80897,
+      "cv_median": 0.012288,
+      "cv_q25": 0.007386,
+      "cv_q75": 0.020058,
+      "outlier_share_median": 0.0,
+      "outlier_share_q75": 0.0,
+      "n_series_firing": 0,
+      "share_series_firing": 0.0
+     },
+     "upper_arm_right": {
+      "n_series": 286,
+      "n_obs_frames": 80880,
+      "cv_median": 0.012334,
+      "cv_q25": 0.00737,
+      "cv_q75": 0.020033,
+      "outlier_share_median": 0.0,
+      "outlier_share_q75": 0.0,
+      "n_series_firing": 0,
+      "share_series_firing": 0.0
+     },
+     "forearm_left": {
+      "n_series": 286,
+      "n_obs_frames": 80369,
+      "cv_median": 0.014091,
+      "cv_q25": 0.008617,
+      "cv_q75": 0.021111,
+      "outlier_share_median": 0.0,
+      "outlier_share_q75": 0.0,
+      "n_series_firing": 0,
+      "share_series_firing": 0.0
+     },
+     "forearm_right": {
+      "n_series": 286,
+      "n_obs_frames": 80229,
+      "cv_median": 0.014184,
+      "cv_q25": 0.008637,
+      "cv_q75": 0.021346,
+      "outlier_share_median": 0.0,
+      "outlier_share_q75": 0.0,
+      "n_series_firing": 0,
+      "share_series_firing": 0.0
+     }
+    },
+    "rep_level": {
+     "n_reps_any_clip_fires": 0,
+     "n_reps_total": 86,
+     "by_role": {
+      "OL": 0,
+      "DL": 0
+     }
+    }
+   }
+  },
+  "interpolation": {
+   "2d": {
+    "n_frames": 1893038,
+    "n_observed": 1818767,
+    "n_missing_after_gate": 74271,
+    "n_interpolated": 28100,
+    "share_interpolated": 0.014844,
+    "n_gap_runs": 23577,
+    "gap_run_lengths": {
+     "le_3": 19276,
+     "gt_3": 4301,
+     "max": 195
+    },
+    "flag2_frames": 51019,
+    "flag2_refilled": 28088,
+    "flag2_lost": 22931
+   },
+   "3d": {
+    "n_frames": 2139956,
+    "n_observed": 2103782,
+    "n_missing_after_gate": 36174,
+    "n_interpolated": 6512,
+    "share_interpolated": 0.003043,
+    "n_gap_runs": 6169,
+    "gap_run_lengths": {
+     "le_3": 4521,
+     "gt_3": 1648,
+     "max": 192
+    }
+   }
+  },
+  "drops": {
+   "rules": [
+    {
+     "rule": "2d_wrist_contact_missing_gt_30pct",
+     "definition": "per (rep_id, role): all frames of all clips of that rep with a contact_frame, restricted to the contact window [contact, contact+round(0.5*fps)], keypoints left_wrist and right_wrist, source 2D; missing_share = 1 - (# frames with x,y finite after the <=3-frame interpolation) / (# frames); the rep is dropped if missing_share > 0.30 for at least one role.",
+     "n_rep_roles_evaluated": 156,
+     "n_rep_roles_breach": 7,
+     "by_role": {
+      "OL": 4,
+      "DL": 3
+     },
+     "n_reps_dropped": 7,
+     "share_reps_dropped_of_evaluated": 0.089744,
+     "n_reps_evaluated": 78,
+     "breaches": [
+      {
+       "rep_id": "2026-01-25_east_1on1_ol_vs_dl_run_pods_r000",
+       "role": "DL",
+       "missing_share": 0.532258,
+       "n_frames": 62,
+       "n_present": 29
+      },
+      {
+       "rep_id": "2026-01-25_east_1on1_ol_vs_dl_run_pods_r002",
+       "role": "DL",
+       "missing_share": 0.306452,
+       "n_frames": 62,
+       "n_present": 43
+      },
+      {
+       "rep_id": "2026-01-25_east_1on1_ol_vs_dl_run_pods_r004",
+       "role": "DL",
+       "missing_share": 0.346774,
+       "n_frames": 124,
+       "n_present": 81
+      },
+      {
+       "rep_id": "2026-01-25_east_1on1_ol_vs_dl_run_pods_r008",
+       "role": "OL",
+       "missing_share": 0.354839,
+       "n_frames": 124,
+       "n_present": 80
+      },
+      {
+       "rep_id": "2026-01-25_west_1on1_ol_vs_dl_r002",
+       "role": "OL",
+       "missing_share": 0.33871,
+       "n_frames": 62,
+       "n_present": 41
+      },
+      {
+       "rep_id": "2026-01-25_west_1on1_ol_vs_dl_r004",
+       "role": "OL",
+       "missing_share": 0.322581,
+       "n_frames": 62,
+       "n_present": 42
+      },
+      {
+       "rep_id": "2026-01-25_west_1on1_ol_vs_dl_r010",
+       "role": "OL",
+       "missing_share": 0.33871,
+       "n_frames": 124,
+       "n_present": 82
+      }
+     ]
+    }
+   ],
+   "n_reps_total": 86,
+   "n_reps_no_contact_not_evaluated": 8,
+   "reps_no_contact": [
+    "2026-01-25_east_1on1_ol_vs_dl_pp_r018",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r014",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r023",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r024",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r026",
+    "2026-01-25_west_1on1_ol_vs_dl_r009",
+    "2026-01-25_west_1on1_ol_vs_dl_r026",
+    "2026-01-25_west_1on1_ol_vs_dl_r031"
+   ],
+   "dropped_reps": [
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r000",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r002",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r004",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r008",
+    "2026-01-25_west_1on1_ol_vs_dl_r002",
+    "2026-01-25_west_1on1_ol_vs_dl_r004",
+    "2026-01-25_west_1on1_ol_vs_dl_r010"
+   ],
+   "rows_dropped_on_confidence": 0,
+   "rows_dropped_on_bone_length": 0
+  },
+  "smoothing": {
+   "filter": "4th-order zero-phase Butterworth (butter(4, fc/(fps/2)) + filtfilt), per coordinate",
+   "cutoffs_tested": [
+    8,
+    12,
+    16
+   ],
+   "chosen_cutoff_hz": 12,
+   "selection_rule": "tested cutoffs = [8, 12, 16] Hz; a cutoff passes if the median per-series contact-window peak wrist-speed retention is >= 0.95 for 2D and >= 0.90 for 3D (3D pose is noisier: even 16 Hz retains only ~0.94); the chosen cutoff is the lowest cutoff that passes both; if none passes, the highest cutoff is chosen and the failure is reported, no crash.",
+   "table": {
+    "8": {
+     "2d": {
+      "n_series": 456,
+      "n_series_excluded_contact": 0,
+      "median_peak_retention_contact": 0.927111,
+      "q10_peak_retention_contact": 0.785084,
+      "share_retention_ge_0_9": 0.625,
+      "median_peak_time_shift_frames": 1.0,
+      "median_jitter_ratio": 0.595137,
+      "q75_jitter_ratio": 0.644575,
+      "median_peak_retention_whole_clip": 0.923742,
+      "n_series_jitter": 572,
+      "passes": false
+     },
+     "3d": {
+      "n_series": 456,
+      "n_series_excluded_contact": 0,
+      "median_peak_retention_contact": 0.891326,
+      "q10_peak_retention_contact": 0.723191,
+      "share_retention_ge_0_9": 0.469298,
+      "median_peak_time_shift_frames": 1.0,
+      "median_jitter_ratio": 0.54583,
+      "q75_jitter_ratio": 0.625774,
+      "median_peak_retention_whole_clip": 0.867868,
+      "n_series_jitter": 572,
+      "passes": false
+     }
+    },
+    "12": {
+     "2d": {
+      "n_series": 456,
+      "n_series_excluded_contact": 0,
+      "median_peak_retention_contact": 0.984548,
+      "q10_peak_retention_contact": 0.855568,
+      "share_retention_ge_0_9": 0.835526,
+      "median_peak_time_shift_frames": 1.0,
+      "median_jitter_ratio": 0.722079,
+      "q75_jitter_ratio": 0.769074,
+      "median_peak_retention_whole_clip": 1.005079,
+      "n_series_jitter": 572,
+      "passes": true
+     },
+     "3d": {
+      "n_series": 456,
+      "n_series_excluded_contact": 0,
+      "median_peak_retention_contact": 0.932222,
+      "q10_peak_retention_contact": 0.786778,
+      "share_retention_ge_0_9": 0.684211,
+      "median_peak_time_shift_frames": 0.0,
+      "median_jitter_ratio": 0.611616,
+      "q75_jitter_ratio": 0.695951,
+      "median_peak_retention_whole_clip": 0.916702,
+      "n_series_jitter": 572,
+      "passes": true
+     }
+    },
+    "16": {
+     "2d": {
+      "n_series": 456,
+      "n_series_excluded_contact": 0,
+      "median_peak_retention_contact": 0.986316,
+      "q10_peak_retention_contact": 0.891247,
+      "share_retention_ge_0_9": 0.883772,
+      "median_peak_time_shift_frames": 0.0,
+      "median_jitter_ratio": 0.782475,
+      "q75_jitter_ratio": 0.819391,
+      "median_peak_retention_whole_clip": 1.000306,
+      "n_series_jitter": 572,
+      "passes": true
+     },
+     "3d": {
+      "n_series": 456,
+      "n_series_excluded_contact": 0,
+      "median_peak_retention_contact": 0.947687,
+      "q10_peak_retention_contact": 0.829889,
+      "share_retention_ge_0_9": 0.769737,
+      "median_peak_time_shift_frames": 0.0,
+      "median_jitter_ratio": 0.673804,
+      "q75_jitter_ratio": 0.743979,
+      "median_peak_retention_whole_clip": 0.938479,
+      "n_series_jitter": 572,
+      "passes": true
+     }
+    }
+   },
+   "passes": {
+    "8": {
+     "2d": false,
+     "3d": false
+    },
+    "12": {
+     "2d": true,
+     "3d": true
+    },
+    "16": {
+     "2d": true,
+     "3d": true
+    }
+   },
+   "lookahead_s": 0.066733,
+   "early_window_margin_s": 0.333267,
+   "early_window_end_s": 0.4,
+   "n_series_skipped_short": {
+    "2d": 0,
+    "3d": 0
+   },
+   "min_frames_to_filter": 16,
+   "selection_failed": false
+  },
+  "coverage": {
+   "2d": {
+    "n_rows_input": 1893038,
+    "n_rows_output": 1893038,
+    "n_x_finite": 1846867,
+    "share_x_finite": 0.97561,
+    "share_x_finite_contact_window_wrists_before_interp": 0.901104,
+    "share_x_finite_contact_window_wrists_after_interp": 0.956848
+   },
+   "3d": {
+    "n_rows_input": 2139956,
+    "n_rows_output": 2139956,
+    "n_x_finite": 2110294,
+    "share_x_finite": 0.986139,
+    "share_x_finite_contact_window_wrists_before_interp": 0.978424,
+    "share_x_finite_contact_window_wrists_after_interp": 0.994341
+   }
+  },
+  "qc_notes": [
+   "Confidence cutoff = 1st percentile of finite conf per source: 2d 1.386719 (n_finite=1878663/1893038 rows), 3d 0.085495 (n_finite=2125032/2139956 rows); thresholds computed at runtime, not fixed.",
+   "Confidence block shares are over finite conf rows; gate_pass_share is the share of all rows with finite conf >= cutoff. rows_removed_by_confidence_only reports the count the confidence gate marks unobserved (2d 18765, 3d 21250); no rows are deleted from clean_trajectories.parquet (drops.rows_dropped_on_confidence = 0).",
+   "Contact-window wrist confidence retention (rows = clip x player x wrist x frame in [contact, contact+round(0.5*fps)], clips with contact, finite-conf threshold): 2d n=14136 cutoff=0.9727 0.65=0.9980 0.5=0.9983; 3d n=14136 cutoff=0.9784 0.65=0.3231 0.5=0.4757. Thresholds are compared on conf alone (the confidence gate).",
+   "Interpolation: 2d n_frames=1893038 observed=1818767 interpolated=28100 (share of all frames 0.01484); gap runs le_3=19276 gt_3=4301 max=195; flag2 frames=51019 refilled=28088 lost=22931 of flag2 frames. 3d n_frames=2139956 observed=2103782 interpolated=6512 (share 0.00304); gap runs le_3=4521 gt_3=1648 max=192. Gap-run counts include missing runs at series edges (counted, never filled); n_interpolated counts rows actually filled; share_interpolated denominator is n_frames (all output rows).",
+   "Drops: evaluated 156 rep x role pairs over 78 reps with a contact clip (of 86 reps; 8 reps have no contact on any clip and are not evaluated); breaches=7 (OL 4, DL 3); reps dropped=7 (0.0897 of evaluated reps). Only this rule exists; no rows are deleted \u2014 drop_2d_wrist_contact marks them.",
+   "Bone length (diagnostic, not a gate): 2d n_series=1144 series, firing=1115; 3d n_series=1144 series, firing=0 (denominator: the four measures x clip x player series with >= 1 observed frame); applied_as_gate=false for both sources.",
+   "Smoothing: chosen cutoff 12 Hz from tested [8, 12, 16] (passes both floors: 2d median retention >= 0.95, 3d >= 0.9); n_series_skipped_short 2d=0, 3d=0 coordinate series (x,y for 2d; x,y,z for 3d) with < 16 finite frames out of 2d 13156 + 22308 possible coordinate series; lookahead 0.0667 s (half-width 4 frames at fps 59.9401; 1 distinct fps in clips), early_window_margin_s 0.3333 s = 0.4 - lookahead. The step-5 early window ends at contact + 0.4 s for this reason.",
+   "The strike-speed table jitter columns use per-series RMS of the vector second difference over finite consecutive triplets, smoothed / raw, wrists only; n_series covers clips with contact and >= 5 finite speed values in the contact window (n_series_excluded_contact counts the rest).",
+   "Not touched here: pose2d_full.parquet (hands, raw only) and masks; they remain Phase 0 artifacts. Raw data under SHRINE_RAW is read-only; nothing is written there.",
+   "seed=42; no randomness is used in this step. Row order: source (2d,3d), clip_id asc, player asc (defense before offense), frame_idx asc, keypoint in canonical keypoints.csv / joints3d.csv order. Arithmetic is deterministic float64 with float32 output.",
+   "Coverage: 2d output 1893038 rows = input 1893038 (x finite 1846867); 3d output 2139956 = input 2139956 (x finite 2110294); no rows dropped."
+  ]
  }
 }

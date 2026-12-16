@@ -39,7 +39,7 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
 - **D15 — Long-table jersey/order.** pose2d/pose3d/pose2d_full carry the clip-level jersey reading (NaN where blank); `reps.parquet` carries rep-level resolved jersey/player_id; long-table `player_id` is rep-level (NULL when unresolved). Canonical row order: clip_id asc, player string asc (defense before offense), frame_idx asc, keypoint in keypoints.csv/joints3d.csv order. Deterministic (tested).
 - **D16 — 3D pelvis.** Raw pose3d has only `pelvis_conf`, no pelvis x/y/z. Since the pose is pelvis-relative (README), the pelvis row is emitted at origin (0,0,0) with conf=`pelvis_conf`; recorded as `pelvis_handling: origin_zero`. Do not use the 3D pose for inter-player distance or body size.
 - **D17 — Vertical axis and usable definition.** 3D vertical = **y**, head above feet, coordinate increases downward (median head−ankle −1.016 m; left-foot variance smallest on y 0.0124; head +0.380 m above pelvis). 2D pixel y also increases downward (nose above ankles 99.9%). "Usable" = 2D flag∈{0,1} & conf≥0.5; pose3d/pose2d_full: non-NaN & conf≥0.5 (no cleaning flag).
-- **D18 — Geometry feasibility; body3d pending.** Field-line masks exist for 143/143 clips (94.9% of frames have a line), end_zone 64 (all west), jersey_numbers 143 → a 2D pixel + field-line metric scale is plausible but NOT fitted in Phase 0 [CHECK]. Conor (22:49) says body3d exists and will be supplied 16 Dec — do not bake a 2D-only geometry design; keep ingest path open.
+- **D18 — Geometry feasibility; body3d pending.** Field-line masks exist for 143/143 clips (94.9% of frames have a line), end_zone 64 (all west), jersey_numbers 143 → a 2D pixel + field-line metric scale is plausible but NOT fitted in Phase 0 [CHECK]. Conor (22:49) says body3d exists and will be supplied 16 Dec — do not bake a 2D-only geometry design; keep ingest path open. **Update 2026-12-16: one-clip sample received and staged — see D24. Full-day delivery not yet confirmed; geometry design is the next cycle's question.**
 - **D19 — Identity-swap audit is a proxy [CHECK].** No ground-truth identity. Jump >100 px/frame criterion fired 0 frames (uninformative); crossing proxy (x-order flip, midpoint distance <150 px) fired 415 frames in 113/143 clips (A 165/68 clips, B 250/45). Screening only.
 - **D20 — Laptop-first deliverable (Conor, 22:38).** Deliverable must run on Conor's laptop: self-contained runnable notebook, Windows-safe (no POSIX-only probes), no arbitrary gates, provenance printed. `src/` + `run_all.sh` stay for reproducibility; the notebook is Conor's path.
 - **D21 — Bone-length check.** 2D CV median 0.31–0.42 (perspective projection); 3D upper arm/forearm CV 0.012–0.014 (not exactly zero, standard-size body, weakly informative); torso 3D CV 0.046.
@@ -50,3 +50,59 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
 - **Q2 (folds) — ANSWERED: "just build it assuming there are full years."** Implement the brief as written: leave-one-year-out folds, with the player-disjoint assertion and the "merge years when IDs recur" rule. Do NOT substitute player-grouped folds as the primary scheme. On the one-day sample the fold degenerates (a single year); the code must handle that without failing and say so plainly in the report (no arbitrary gate). Build so a full five-year drop of pose data runs unchanged.
 - **Conor 2026-12-15 22:49 — body3d exists; he will supply it tomorrow.** Until it arrives: keep `body3d/` (SAM 3D Body keypoints, camera_t, focal_length) as the intended source for shared-frame 3D geometry; do not bake in a 2D-only geometry design. Audit should record what is present today and flag the gap, with the pipeline ready to ingest body3d when it lands.
 - **Conor 2026-12-15 22:38 — "Build it to be finished on laptop."** The deliverable must run on Conor's laptop: notebook-first interface (a runnable, self-contained .ipynb; no CLI instructions for him), Windows-compatible (no POSIX-only calls, no POSIX-only memory probes), no arbitrary gates, provenance printed. The scripts in `src/` + `run_all.sh` remain for reproducibility, but Conor's path is the notebook. seed=42, same outputs.
+
+## PM decisions — Phase 1 (2026-12-16, recovery run)
+
+- **D23 — Phase 1 preprocess complete (02), result accepted.** Run on 2026-12-16 02:45 by the
+  previous PM (run 7f01023f, which died before committing); recovered and signed off by PM after
+  re-reading `PHASE1_SPEC.md`, `src/02_preprocess.py`, `artifacts/qc_report.json`, and running the
+  full suite: **31/31 tests OK (378 s)** including the 02 determinism rerun. `clean_trajectories.parquet`
+  4,032,994 rows (2D 1,893,038 + 3D 2,139,956, none deleted), 286 row groups, schema per spec.
+  Numbers (all in `artifacts/qc_report.json["preprocess"]` = `outputs/numbers.json["preprocess"]`):
+  - Confidence cutoff = 1st percentile of finite conf: **2D 1.386719** (1,878,663 finite of
+    1,893,038 rows), **3D 0.085495** (2,125,032 of 2,139,956). *Deviation from the spec's expected
+    value* ("2D ≈ 1.206"): the computed 1st percentile is 1.3867. Spec says compute, do not hard-code,
+    so the computed value stands; the 1.206 in the spec was an estimate, not a requirement.
+  - Contact-window wrist confidence pass: 2D 0.9727 at cutoff vs 0.9980 at 0.65 and 0.9983 at 0.5;
+    3D 0.9784 at cutoff vs **0.3231 at 0.65** and 0.4757 at 0.5 (n=14,136 rows each). A fixed 0.65
+    would have deleted ~68% of 3D contact-window wrist rows — the brief's warning, demonstrated.
+  - Gap fill (≤3 frames between observed frames only): 2D 28,100 rows filled (1.484% of 1,893,038),
+    3D 6,512 (0.304% of 2,139,956). flag==2 frames 51,019 in 2D: refilled 28,088, lost 22,931.
+  - Drop rule `2d_wrist_contact_missing_gt_30pct`: 156 rep×role pairs evaluated over 78 reps with a
+    contact clip; 7 breaches (OL 4, DL 3); **7 reps dropped of 78 evaluated (8.97%)**; 8 reps have no
+    contact on any clip and are not evaluated (not dropped). All rows kept;
+    `drop_2d_wrist_contact` marks them. No rows removed by confidence or bone length (0/0).
+  - Bone length: 2D 1,115/1,144 series fire (median CV 0.309–0.384) → projection-dominated, not a
+    gate; 3D 0/1,144 fire (median CV 0.012–0.014) → rigid by construction, uninformative.
+    `applied_as_gate=false`, `informative=false` for both; nothing dropped on this.
+  - Smoothing: 4th-order zero-phase Butterworth. Median contact-window wrist-speed retention:
+    8 Hz 2D 0.927 / 3D 0.891 (both fail), 12 Hz 2D 0.985 / 3D 0.932 (both pass), 16 Hz 2D 0.986 /
+    3D 0.948 (pass). **Chosen 12 Hz** (lowest passing both floors 0.95 / 0.90). n_series 456 per
+    source; 0 series skipped (<16 finite frames).
+  - Lookahead: **0.0667 s** (4 frames at 59.9401 fps); `early_window_margin_s` = 0.3333 s
+    (0.4 − lookahead). The step-5 early window stays at contact + 0.4 s.
+  - Coverage: output = input rows; contact-window wrist finite share 2D 0.9011 → 0.9568 after
+    interpolation, 3D 0.9784 → 0.9943.
+- **D24 — body3d sample received 2026-12-16 (D18 update); disk flag.** Conor, 17:45 GMT verbatim:
+  "The body3d is on the way, this Is a tiny fraction of the full data, for a full day".
+  `/mnt/project_data/body3d.zip` (52 MB) arrived 17:44, `unzip -t` OK, extracted by Main to
+  `/mnt/project_data/body3d_sample` (staged; NOT copied into `~/data/shrine`, zip kept). Contents:
+  ONE clip of the day, `2026-01-25_west_1on1_ol_vs_dl_r037_EZ` (1 of 143 clips in `clips.csv`,
+  287 frames): `<clip>_mesh.npy` 63.5 MB (287,2,18439,3) float16, `<clip>.npz` 1.29 MB, `faces.npy`
+  (36,874,3) int32, `keypoints(1).csv` (70 names: 15 body, 42 hands, 6 feet, 7 extra).
+  NPZ arrays verified: `frame` (287,) int32, `keypoints_3d` (287,2,70,3) float32, `camera_t`
+  (287,2,3), `focal_length` (287,2), `keypoints_2d` (287,2,70,2), `shape` (287,2,45), `scale`
+  (287,2,28), `body_pose` (287,2,133), `hand_pose` (287,2,108). This is the shared-frame 3D source
+  (camera_t + focal_length) that D7/D18 were waiting for; the geometry design is the NEXT cycle's
+  question and was NOT implemented in Phase 1.
+  **Disk:** USB (`/mnt/project_data`) has **4.7 GB free** (29G, 83% used). One clip's mesh is
+  63.5 MB → a full day of 143 clips is roughly 9 GB. A full-day drop may not fit beside the current
+  artifacts; needs a decision before it lands.
+- **D25 — D20 notebook gap closed for Phases 0 and 1.** `notebooks/` did not exist: Phase 0 was
+  signed off without the D20 laptop notebook. PM spec added to `PHASE1_SPEC.md` ("Notebook
+  deliverables"); both notebooks built in this cycle
+  (`notebooks/01_phase0_canonicalize_audit.ipynb`, `notebooks/02_phase1_preprocess.ipynb`): Run All,
+  path discovery with every candidate printed, env overrides `SHRINE_REPO`/`SHRINE_RAW`/
+  `SHRINE_ARTIFACTS`/`SHRINE_OUTPUTS`, runs the src scripts via `sys.executable`, prints headline
+  QC numbers with denominators, no gates. Per-phase notebooks from Phase 2 onward are part of each
+  phase's acceptance.

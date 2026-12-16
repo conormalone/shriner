@@ -9,3 +9,6 @@ export PYARROW_NUM_THREADS="${PYARROW_NUM_THREADS:-2}"
 # Phase 0: canonicalize + audit
 "$PY" src/00_canonicalize.py
 "$PY" src/01_audit.py
+
+# Phase 1: preprocess
+"$PY" src/02_preprocess.py
