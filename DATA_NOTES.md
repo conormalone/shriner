@@ -39,7 +39,7 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
 - **D15 — Long-table jersey/order.** pose2d/pose3d/pose2d_full carry the clip-level jersey reading (NaN where blank); `reps.parquet` carries rep-level resolved jersey/player_id; long-table `player_id` is rep-level (NULL when unresolved). Canonical row order: clip_id asc, player string asc (defense before offense), frame_idx asc, keypoint in keypoints.csv/joints3d.csv order. Deterministic (tested).
 - **D16 — 3D pelvis.** Raw pose3d has only `pelvis_conf`, no pelvis x/y/z. Since the pose is pelvis-relative (README), the pelvis row is emitted at origin (0,0,0) with conf=`pelvis_conf`; recorded as `pelvis_handling: origin_zero`. Do not use the 3D pose for inter-player distance or body size.
 - **D17 — Vertical axis and usable definition.** 3D vertical = **y**, head above feet, coordinate increases downward (median head−ankle −1.016 m; left-foot variance smallest on y 0.0124; head +0.380 m above pelvis). 2D pixel y also increases downward (nose above ankles 99.9%). "Usable" = 2D flag∈{0,1} & conf≥0.5; pose3d/pose2d_full: non-NaN & conf≥0.5 (no cleaning flag).
-- **D18 — Geometry feasibility; body3d pending.** Field-line masks exist for 143/143 clips (94.9% of frames have a line), end_zone 64 (all west), jersey_numbers 143 → a 2D pixel + field-line metric scale is plausible but NOT fitted in Phase 0 [CHECK]. Conor (22:49) says body3d exists and will be supplied 16 Dec — do not bake a 2D-only geometry design; keep ingest path open. **Update 2026-12-16: one-clip sample received and staged — see D24. Full-day delivery not yet confirmed; geometry design is the next cycle's question.**
+- **D18 — Geometry feasibility; body3d pending → RESOLVED 2026-12-16 (see D26).** Field-line masks exist for 143/143 clips (94.9% of frames have a line), end_zone 64 (all west), jersey_numbers 143 → a 2D pixel + field-line metric scale is plausible but NOT fitted in Phase 0 [CHECK]. Conor (22:49) says body3d exists and will be supplied 16 Dec — do not bake a 2D-only geometry design; keep ingest path open. **Update 2026-12-16: one-clip sample received and staged — see D24. Resolved by D26: Conor has all of body3d; body3d shared camera frame is the plan of record; the 2D + field-line fallback is a documented note only.**
 - **D19 — Identity-swap audit is a proxy [CHECK].** No ground-truth identity. Jump >100 px/frame criterion fired 0 frames (uninformative); crossing proxy (x-order flip, midpoint distance <150 px) fired 415 frames in 113/143 clips (A 165/68 clips, B 250/45). Screening only.
 - **D20 — Laptop-first deliverable (Conor, 22:38).** Deliverable must run on Conor's laptop: self-contained runnable notebook, Windows-safe (no POSIX-only probes), no arbitrary gates, provenance printed. `src/` + `run_all.sh` stay for reproducibility; the notebook is Conor's path.
 - **D21 — Bone-length check.** 2D CV median 0.31–0.42 (perspective projection); 3D upper arm/forearm CV 0.012–0.014 (not exactly zero, standard-size body, weakly informative); torso 3D CV 0.046.
@@ -106,3 +106,41 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   `SHRINE_ARTIFACTS`/`SHRINE_OUTPUTS`, runs the src scripts via `sys.executable`, prints headline
   QC numbers with denominators, no gates. Per-phase notebooks from Phase 2 onward are part of each
   phase's acceptance.
+
+## PM decisions — Phase 2 (2026-12-16)
+
+- **D26 — Geometry settled: Conor has all of body3d (2026-12-16 19:06 GMT, via Main).** Conor,
+  verbatim: "I have all of body3d" — his laptop has body3d for the whole dataset (all 143 clips of
+  the day and the other years). **Decision:** the body3d shared camera frame (`keypoints_3d +
+  camera_t`, metres along camera axes; `focal_length` also present) is the plan of record for the
+  brief's opponent-body-frame / 3D-distance features. The 2D-pixel + field-line metric-scale
+  fallback is NOT the plan of record; it stays a documented note only in `feature_definitions.md`,
+  and no feature ever normalises by a projected 2D shoulder span (TASK.md forbids it). Phase 2's
+  03 script reads per-clip `<clip_id>.npz` from a body3d root (`SHRINE_BODY3D` or discovered
+  candidates), reports coverage per clip with denominators, and treats missing body3d for a clip as
+  reported coverage, not a crash. On the Pi the only body3d file is the dev fixture
+  `/mnt/project_data/body3d_sample/2026-01-25_west_1on1_ol_vs_dl_r037_EZ.npz` (one clip, 287
+  frames); the full day/full years come from Conor's laptop run. Confirmed: yes (Conor).
+- **D27 — Phase 2 features result (2026-12-16, Pi run).** `src/03_features.py` writes
+  `artifacts/features.parquet` (6,298 rows × 55 cols: 17 metadata + 22 `b3d_*` + 16 `n3d_*`),
+  `artifacts/outcomes.parquet` (1 row), `outputs/numbers.json["features"]`, `feature_definitions.md`
+  (generated from an in-code registry, all 38 columns named) and `outputs/contact_check_plot.png`.
+  **Anchors:** 114/143 clips metadata (`clips.contact_frame`), 0 pose_body3d, 29/143 none (no bin
+  rows). **d** = 0.37207 m = 5th percentile of pooled wrist-to-opponent-torso-segment distance over
+  287 finite frames of the 1 body3d clip; pose detector found 1/1; pose anchor +8 frames later than
+  supplied (within 15 frames 1/1, within 5 0/1) — `[CHECK]`, n=1 diagnostic. **Window/bins:**
+  0.25 s before to +3 s cap, 100 ms bins; bin index −3…30; frames per bin 1–6; no minimum-frames
+  gate; 3,149 distinct clip×bin, 114/143 clips with bins. **body3d coverage on the Pi: 1/143 clips**
+  (A 1/89, B 0/54; 1/86 reps; 46/6,298 rows = 0.73 %), root `/mnt/project_data/body3d_sample`; the
+  b3d block is NaN elsewhere (reported, never faked). On Conor's laptop (all of body3d, D26) coverage
+  should be much higher; the run reports it per clip. **n3d block** (pose3d smoothed, all clips):
+  98.9–99.4 % of rows finite per column. 03 does **no z-scoring** (later phases fit scalers per role
+  inside training folds only). **Outcomes:** 1 clip; `sep_threshold_m` 1.875469 (q75 of pooled
+  separation over 130 window frames); pair_displacement 0.151 m; rusher_passing 1.375 m (passed 1/1);
+  time_to_separation 0.984 s (censored 0/1); agreement with grades not estimable (n=1, one class) —
+  reported with reason. body3d smoothing 12 Hz (from `qc_report.json`), 420 series, 0 skipped.
+  Identity check 1 clip / 2,870 point-frames: median px error direct 13.24 vs swapped 467.05, direct
+  closer 1/1 (diagnostic only). Runtime 78.5 s, peak RSS 711 MB. Tests 43/43 OK (463 s, incl. 02 + 03
+  determinism reruns); notebook 03 verified end-to-end (`DONE — Phase 2 complete`). No gates, no
+  drops. [CHECK] items: camera-up vertical, foot-floor pad level, torso line, d rule, rush axis,
+  "passing", separation threshold, single-camera metre scale. Labels still PROVISIONAL_P1_v1 (D14).

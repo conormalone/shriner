@@ -42272,5 +42272,513 @@
    "seed=42; no randomness is used in this step. Row order: source (2d,3d), clip_id asc, player asc (defense before offense), frame_idx asc, keypoint in canonical keypoints.csv / joints3d.csv order. Arithmetic is deterministic float64 with float32 output.",
    "Coverage: 2d output 1893038 rows = input 1893038 (x finite 1846867); 3d output 2139956 = input 2139956 (x finite 2110294); no rows dropped."
   ]
+ },
+ "features": {
+  "meta": {
+   "generated_by": "src/03_features.py",
+   "seed": 42,
+   "git_commit": "cbab1048f6749aac83c546a50dd9baddb415c947",
+   "generated_at_utc": "2026-12-16T22:06:49Z"
+  },
+  "definition": {
+   "contact_anchor": "anchor_source = 'metadata' when clips.contact_frame is finite (anchor = int(contact_frame)); else 'pose_body3d' when the pose-based detector returns a frame on a body3d clip; else no anchor and no bin rows for that clip. [CHECK]",
+   "contact_pose": "body3d clips only, smoothed shared-frame positions: for player p at frame t, delta_p(t) = min over his two wrists of the 3D distance from the wrist to the opponent's torso segment [hip_mid_opp(t), shoulder_mid_opp(t)] (point-to-segment); delta_clip(t) = min(delta_offense(t), delta_defense(t)) (the 4 wrists); contact_frame_pose = first frame f on the clip grid with delta_clip(f..f+4) all finite and <= d (5 consecutive frames), else None; the detector never looks at contact_frame. Torso line = hip midpoint to shoulder midpoint. [CHECK]",
+   "d_rule": "d = np.quantile(pooled delta_clip(t) over all grid frames of all clips with body3d available, 0.05, method='linear'); one global scalar computed at runtime. [CHECK]",
+   "window": "fps = clips.fps; c = anchor frame; f_start = max(pose_first_frame, c - round(0.25*fps)); f_end = min(pose_last_frame, c + round(3.0*fps), rep_end_frame if finite else pose_last_frame); f_end < f_start -> no bins for that clip.",
+   "bins": "t_rel_ms(f) = (f - c)/fps*1000; bin_index = floor(t_rel_ms/100) (integer; bin k covers [k*100, (k+1)*100) ms relative to contact); t_bin_start_ms = 100*bin_index, t_bin_end_ms = 100*(bin_index+1); bins with zero frames in the window do not appear; no minimum-frames-per-bin gate (a 1-frame bin is kept and n_frames carries the count); one row per (clip, player, bin) present in the window, both players, role = OL for offense and DL for defense.",
+   "bin_agg": "positions/angles/elevations/flexions/lean/balance/asymmetry = mean of the finite per-frame values in the bin; speeds/angular speeds/closing speed = max (peak) of the finite per-frame values in the bin; an all-NaN bin is NaN (no imputation); no gate.",
+   "frames": "per-frame quantities are computed at the clip fps grid (59.9401 Hz) on the clip frame grid pose_first_frame..pose_last_frame after smoothing; forward differences v(t) = fps*(p(t+1) - p(t)) and |dtheta/dt| = fps*|theta(t+1) - theta(t)| assigned to frame t, NaN when either frame is NaN, the last grid frame has no speed; vertical is camera y (y down) and 'up' is camera -y (0,-1,0) (cameras assumed level, no calibration exists); body3d positions are keypoints_3d + camera_t in metres along the camera axes. [CHECK] camera-up vertical",
+   "normalisers": "OL hand width is divided by the opponent (DL) 3D shoulder width; hand penetration is the wrist lateral coordinate in the opponent's body frame divided by the opponent's shoulder width (0 = opponent midline, +0.5 = his left shoulder, -0.5 = his right); wrist elevation is divided by the player's own shoulder width; pad level and balance are divided by the player's own torso+leg length (torso_len = |shoulder_mid - hip_mid|, leg_len = 0.5*(|left_hip - left_ankle| + |right_hip - right_ankle|), torso_leg_len = torso_len + leg_len); pen = hip_mid (body3d has no pelvis keypoint). [CHECK] foot-floor pad level: no ground plane exists, foot_floor_y = max camera y over left_ankle, right_ankle, left_heel, right_heel, left_big_toe_tip, right_big_toe_tip, left_small_toe_tip, right_small_toe_tip. [CHECK] body3d single-camera scale: depth/size come from one camera and a guessed lens, so absolute metre scale is approximate; features lean on ratios and per-player normalisation and outcomes report metres as-is.",
+   "body_frame": "body frame of a player at frame t from smoothed keypoints: origin = shoulder_mid; x = unit(left_shoulder - right_shoulder) (towards the player's anatomical left); u = (0,-1,0) camera up; y = unit(u - (u.x)x); z = x cross y (player's facing); recomputed every frame.",
+   "b3d_smoothing": "body3d positions smoothed here with the Phase 1 rules per (clip, player, keypoint) coordinate series on the frame grid: observed = finite x,y,z; linear fill of internal gaps <= 3 frames between observed frames only; 4th-order zero-phase Butterworth butter(4, fc/(fps/2)) + filtfilt per coordinate at the Phase 1 cutoff (from qc_report.json; source: qc_report.json:preprocess.smoothing.chosen_cutoff_hz; fallback 12 Hz when absent); remaining NaN gaps linearly interpolated for the filter only and re-masked to NaN; series with < 16 finite frames copy the unfiltered values and are counted.",
+   "rush_axis": "horizontal (camera x,z) component of shoulder_mid_OL(f_start) - shoulder_mid_DL(f_start), normalised to unit length (from rusher toward blocker at the window start); if the norm < 1e-6 or positions are NaN the axis and the outcomes are NaN (counted). [CHECK]",
+   "passing": "rusher_passed = (hip_mid_DL(f_end) - hip_mid_OL(f_end)) . rush_axis > 0 (the DL pelvis crossed the OL pelvis plane along the rush axis by the window end); rusher_passing_m is that signed distance in metres (negative = rusher still behind). [CHECK]",
+   "separation": "sep(t) = horizontal (camera x,z) distance |hip_mid_DL(t) - hip_mid_OL(t)|; sep_threshold_m = np.quantile(pooled sep(t) over all window frames f_start..f_end of all clips in the outcomes table, 0.75, linear); time_to_separation_s = (first frame f >= contact_frame in the window with sep(f) >= threshold - contact_frame)/fps, null if never reached (separation_censored = true); sep_max_m = max sep(f) over the window. [CHECK]",
+   "outcomes_agreement": "for each of pair_displacement_m, rusher_passing_m, time_to_separation_s x each of win_ol, win_dl: n clips with both finite, n_label_positive, Mann-Whitney AUC (tie-average ranks) of the objective outcome as a score for the win label, null with a reason when n = 0, one class only, or the outcome is undefined; for the binary rusher_passed: contingency counts n_passed_won, n_passed_lost, n_notpassed_won, n_notpassed_lost. Reported, not used to tune anything; labels are PROVISIONAL_P1_v1 (provisional). [CHECK]",
+   "zscore_note": "No z-scoring in Phase 2: features.parquet holds raw unscaled features; later phases fit z-scorers per role inside training folds only (leakage check there); 03 writes no scaler or fitted statistic into artifacts/."
+  },
+  "inputs": {
+   "n_clips": 143,
+   "n_reps": 86,
+   "clean_trajectories_rows": 4032994,
+   "clips_with_contact_frame": 114,
+   "clips_with_contact_frame_by_set": {
+    "A": {
+     "with": 75,
+     "total": 89
+    },
+    "B": {
+     "with": 39,
+     "total": 54
+    }
+   },
+   "cutoff_hz_used": 12.0,
+   "cutoff_source": "qc_report.json:preprocess.smoothing.chosen_cutoff_hz"
+  },
+  "body3d_coverage": {
+   "root": "/mnt/project_data/body3d_sample",
+   "candidates_tried": [
+    {
+     "path": "/mnt/project_data/body3d_sample",
+     "exists": true
+    }
+   ],
+   "keypoint_names_source": "keypoints(1).csv",
+   "n_clips_with_body3d": 1,
+   "n_clips_total": 143,
+   "share_clips_with_body3d": 0.006993,
+   "by_set": {
+    "A": {
+     "with": 1,
+     "total": 89,
+     "share": 0.011236
+    },
+    "B": {
+     "with": 0,
+     "total": 54,
+     "share": 0.0
+    }
+   },
+   "n_reps_with_any_body3d": 1,
+   "n_reps_total": 86,
+   "n_reps_all_clips_body3d": 1,
+   "clips_with_body3d": [
+    "2026-01-25_west_1on1_ol_vs_dl_r037_EZ"
+   ],
+   "n_body3d_frames_missing_on_grid": 0,
+   "n_body3d_frames_outside_grid": 0
+  },
+  "anchor": {
+   "n_clips_total": 143,
+   "n_metadata": 114,
+   "n_pose_body3d": 0,
+   "n_none": 29,
+   "by_set": {
+    "A": {
+     "n_clips": 89,
+     "n_metadata": 75,
+     "n_pose_body3d": 0,
+     "n_none": 14
+    },
+    "B": {
+     "n_clips": 54,
+     "n_metadata": 39,
+     "n_pose_body3d": 0,
+     "n_none": 15
+    }
+   },
+   "clips_no_anchor": [
+    "2026-01-25_east_1on1_ol_vs_dl_pp_r003_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_pp_r006_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_pp_r008_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_pp_r013_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_pp_r018_EZ",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r000_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r001_EZ",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r002_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r006_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r011_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r013_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r014_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r022_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r023_EZ",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r023_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r024_EZ",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r024_EZ2",
+    "2026-01-25_east_1on1_ol_vs_dl_run_pods_r026_EZ2",
+    "2026-01-25_west_1on1_ol_vs_dl_r004_EZ",
+    "2026-01-25_west_1on1_ol_vs_dl_r007_EZ2",
+    "2026-01-25_west_1on1_ol_vs_dl_r008_EZ",
+    "2026-01-25_west_1on1_ol_vs_dl_r009_EZ",
+    "2026-01-25_west_1on1_ol_vs_dl_r014_EZ2",
+    "2026-01-25_west_1on1_ol_vs_dl_r024_EZ2",
+    "2026-01-25_west_1on1_ol_vs_dl_r025_EZ",
+    "2026-01-25_west_1on1_ol_vs_dl_r026_EZ2",
+    "2026-01-25_west_1on1_ol_vs_dl_r031_EZ2",
+    "2026-01-25_west_1on1_ol_vs_dl_r032_EZ2",
+    "2026-01-25_west_1on1_ol_vs_dl_r035_EZ"
+   ],
+   "d_value": 0.37207,
+   "delta_n_frames": 287,
+   "delta_quantiles": {
+    "q01": 0.203577,
+    "q05": 0.37207,
+    "q10": 0.601386,
+    "q25": 1.130195,
+    "q50": 1.580378
+   },
+   "pose_detection": {
+    "n_detected": 1,
+    "n_none": 0
+   },
+   "agreement": {
+    "n_compared": 1,
+    "median_signed_diff_frames": 8.0,
+    "median_abs_diff_frames": 8.0,
+    "share_within_5_frames": 0.0,
+    "share_within_15_frames": 1.0,
+    "share_pose_earlier": 0.0,
+    "share_pose_later": 1.0
+   }
+  },
+  "window_bins": {
+   "n_clips_with_bins": 114,
+   "n_clips_window_empty": 0,
+   "n_rows_features": 6298,
+   "n_bins_total": 3149,
+   "bins_per_clip": {
+    "min": 9,
+    "median": 29.0,
+    "max": 34
+   },
+   "n_frames_per_bin": {
+    "min": 1,
+    "median": 6.0,
+    "max": 6
+   },
+   "n_bins_by_index": {
+    "-3": 114,
+    "-2": 114,
+    "-1": 114,
+    "0": 114,
+    "1": 114,
+    "2": 114,
+    "3": 114,
+    "4": 114,
+    "5": 114,
+    "6": 113,
+    "7": 113,
+    "8": 113,
+    "9": 112,
+    "10": 111,
+    "11": 108,
+    "12": 108,
+    "13": 105,
+    "14": 102,
+    "15": 101,
+    "16": 99,
+    "17": 94,
+    "18": 92,
+    "19": 92,
+    "20": 85,
+    "21": 80,
+    "22": 73,
+    "23": 68,
+    "24": 66,
+    "25": 61,
+    "26": 55,
+    "27": 50,
+    "28": 44,
+    "29": 41,
+    "30": 37
+   },
+   "n_rows_body3d": 46,
+   "share_rows_body3d": 0.007304
+  },
+  "feature_coverage": {
+   "b3d_hand_width_rel_opp_shoulder": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_hand_pen_left": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_hand_pen_right": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_elbow_angle_left": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_elbow_angle_right": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_elbow_angvel_left": {
+    "n_finite": 44,
+    "n_rows": 6298,
+    "share": 0.006986
+   },
+   "b3d_elbow_angvel_right": {
+    "n_finite": 44,
+    "n_rows": 6298,
+    "share": 0.006986
+   },
+   "b3d_punch_asymmetry": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_pad_level": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_pad_level_diff": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_wrist_elev_left": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_wrist_elev_right": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_wrist_speed_left": {
+    "n_finite": 44,
+    "n_rows": 6298,
+    "share": 0.006986
+   },
+   "b3d_wrist_speed_right": {
+    "n_finite": 44,
+    "n_rows": 6298,
+    "share": 0.006986
+   },
+   "b3d_wrist_speed": {
+    "n_finite": 44,
+    "n_rows": 6298,
+    "share": 0.006986
+   },
+   "b3d_closing_speed": {
+    "n_finite": 44,
+    "n_rows": 6298,
+    "share": 0.006986
+   },
+   "b3d_knee_flexion_left": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_knee_flexion_right": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_hip_flexion_left": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_hip_flexion_right": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_trunk_lean": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "b3d_balance_offset": {
+    "n_finite": 46,
+    "n_rows": 6298,
+    "share": 0.007304
+   },
+   "n3d_elbow_angle_left": {
+    "n_finite": 6262,
+    "n_rows": 6298,
+    "share": 0.994284
+   },
+   "n3d_elbow_angle_right": {
+    "n_finite": 6260,
+    "n_rows": 6298,
+    "share": 0.993966
+   },
+   "n3d_elbow_angvel_left": {
+    "n_finite": 6235,
+    "n_rows": 6298,
+    "share": 0.989997
+   },
+   "n3d_elbow_angvel_right": {
+    "n_finite": 6226,
+    "n_rows": 6298,
+    "share": 0.988568
+   },
+   "n3d_punch_asymmetry": {
+    "n_finite": 6248,
+    "n_rows": 6298,
+    "share": 0.992061
+   },
+   "n3d_wrist_elev_left": {
+    "n_finite": 6261,
+    "n_rows": 6298,
+    "share": 0.994125
+   },
+   "n3d_wrist_elev_right": {
+    "n_finite": 6259,
+    "n_rows": 6298,
+    "share": 0.993808
+   },
+   "n3d_wrist_speed_left": {
+    "n_finite": 6244,
+    "n_rows": 6298,
+    "share": 0.991426
+   },
+   "n3d_wrist_speed_right": {
+    "n_finite": 6241,
+    "n_rows": 6298,
+    "share": 0.99095
+   },
+   "n3d_wrist_speed": {
+    "n_finite": 6256,
+    "n_rows": 6298,
+    "share": 0.993331
+   },
+   "n3d_knee_flexion_left": {
+    "n_finite": 6254,
+    "n_rows": 6298,
+    "share": 0.993014
+   },
+   "n3d_knee_flexion_right": {
+    "n_finite": 6249,
+    "n_rows": 6298,
+    "share": 0.99222
+   },
+   "n3d_hip_flexion_left": {
+    "n_finite": 6260,
+    "n_rows": 6298,
+    "share": 0.993966
+   },
+   "n3d_hip_flexion_right": {
+    "n_finite": 6261,
+    "n_rows": 6298,
+    "share": 0.994125
+   },
+   "n3d_trunk_lean": {
+    "n_finite": 6259,
+    "n_rows": 6298,
+    "share": 0.993808
+   },
+   "n3d_balance_offset": {
+    "n_finite": 6231,
+    "n_rows": 6298,
+    "share": 0.989362
+   }
+  },
+  "smoothing_body3d": {
+   "cutoff_hz": 12.0,
+   "n_series_total": 420,
+   "n_series_skipped_short": 0
+  },
+  "identity_check": {
+   "n_clips": 1,
+   "n_points_compared": 2870,
+   "median_px_error_direct": 13.236303,
+   "median_px_error_swapped": 467.050712,
+   "share_clips_direct_closer": 1.0
+  },
+  "outcomes": {
+   "n_clips_outcomes": 1,
+   "n_degenerate_axis": 0,
+   "sep_threshold_m": 1.875469,
+   "pair_displacement_m": {
+    "n_defined": 1,
+    "median": 0.151166,
+    "q25": 0.151166,
+    "q75": 0.151166
+   },
+   "rusher_passing_m": {
+    "n_defined": 1,
+    "share_passed": 1.0,
+    "median": 1.375346,
+    "q25": 1.375346,
+    "q75": 1.375346
+   },
+   "time_to_separation_s": {
+    "n_defined": 1,
+    "n_censored": 0,
+    "median": 0.984316
+   },
+   "agreement": {
+    "pair_displacement_m": {
+     "win_ol": {
+      "n": 1,
+      "n_label_positive": 1,
+      "auc": null,
+      "reason": "one class only (n_label_positive = 1 of n = 1)"
+     },
+     "win_dl": {
+      "n": 1,
+      "n_label_positive": 0,
+      "auc": null,
+      "reason": "one class only (n_label_positive = 0 of n = 1)"
+     }
+    },
+    "rusher_passing_m": {
+     "win_ol": {
+      "n": 1,
+      "n_label_positive": 1,
+      "auc": null,
+      "reason": "one class only (n_label_positive = 1 of n = 1)"
+     },
+     "win_dl": {
+      "n": 1,
+      "n_label_positive": 0,
+      "auc": null,
+      "reason": "one class only (n_label_positive = 0 of n = 1)"
+     }
+    },
+    "time_to_separation_s": {
+     "win_ol": {
+      "n": 1,
+      "n_label_positive": 1,
+      "auc": null,
+      "reason": "one class only (n_label_positive = 1 of n = 1)"
+     },
+     "win_dl": {
+      "n": 1,
+      "n_label_positive": 0,
+      "auc": null,
+      "reason": "one class only (n_label_positive = 0 of n = 1)"
+     }
+    },
+    "rusher_passed": {
+     "win_ol": {
+      "n": 1,
+      "n_label_positive": 1,
+      "n_passed_won": 1,
+      "n_passed_lost": 0,
+      "n_notpassed_won": 0,
+      "n_notpassed_lost": 0
+     },
+     "win_dl": {
+      "n": 1,
+      "n_label_positive": 0,
+      "n_passed_won": 0,
+      "n_passed_lost": 1,
+      "n_notpassed_won": 0,
+      "n_notpassed_lost": 0
+     }
+    }
+   }
+  },
+  "qc_notes": [
+   "body3d coverage: 1/143 clips have a body3d npz (share 0.006993006993006993); root /mnt/project_data/body3d_sample; by set A 1/89, B 0/54; reps with any body3d 1/86; reps with all clips body3d 1/86; keypoint names source keypoints(1).csv; grid frames missing 0, npz frames outside grid 0.",
+   "anchor: 143 clips total; metadata 114/143 (supplied contact_frame); pose_body3d 0/143; none 29/143; clips without an anchor 29.",
+   "d rule: d = 0.3720700184900796 m = 5th percentile (linear) of pooled delta_clip over 287 finite frames of 1 body3d clips; quantiles {'q01': 0.20357676785918985, 'q05': 0.3720700184900796, 'q10': 0.6013864013767665, 'q25': 1.1301946469197666, 'q50': 1.5803784581423912}; pose detector detected 1 of 1 body3d clips, none 0.",
+   "anchor agreement (pose - supplied, frames): n_compared 1; median signed 8.0; median abs 8.0; within 5 frames 0.0 (n=1), within 15 frames 1.0 (n=1); pose earlier 0.0, later 1.0.",
+   "window/bins: clips with bins 114/143; clips with an empty window 0; rows 6298; bins (distinct clip x bin) 3149; bins per clip min/median/max 9/29.0/34; frames per bin min/median/max 1/6.0/6; rows with body3d 46/6298 (share 0.007303906001905367). Bin index range -3..30 over 34 distinct bin indices; n_bins_by_index counts distinct (clip, bin) at each index. No minimum-frames gate: a 1-frame bin is kept.",
+   "feature coverage: b3d block finite rows 46/6298 for b3d_elbow_angle_left (rows with body3d 46); n3d block finite rows 6262/6298 for n3d_elbow_angle_left. All 38 feature columns are reported in feature_coverage with n_finite, n_rows and share.",
+   "body3d smoothing: cutoff 12.0 Hz (qc_report.json:preprocess.smoothing.chosen_cutoff_hz); series total 420 (n clips with body3d 1 x 2 players x 70 keypoints x 3 coordinates); skipped short (< 16 finite frames) 0.",
+   "identity check: 1/1 body3d clips compared on 2870 point-frame pairs (nose, left/right shoulder, left/right hip); median pixel error direct 13.236303474668784, swapped 467.0507124053943; direct closer in 1/1 clips (share 1.0). Diagnostic only, no gate.",
+   "outcomes: 1 clips in the outcomes table (body3d + anchor + non-empty window); degenerate rush axis 0/1; sep_threshold_m 1.8754692255080552 = q75 of pooled sep over 130 window frames.",
+   "objective outcomes vs grades: pair_displacement_m win_ol n=1 n_pos=1 auc=None reason=one class only (n_label_positive = 1 of n = 1); rusher_passing_m win_ol n=1 n_pos=1 auc=None reason=one class only (n_label_positive = 1 of n = 1); time_to_separation_s win_ol n=1 n_pos=1 auc=None reason=one class only (n_label_positive = 1 of n = 1); rusher_passed win_ol {'n': 1, 'n_label_positive': 1, 'n_passed_won': 1, 'n_passed_lost': 0, 'n_notpassed_won': 0, 'n_notpassed_lost': 0}. Labels PROVISIONAL_P1_v1 (provisional); reported, not used to tune anything.",
+   "contact_check_plot.png: 1 panels of 1 body3d clips with an anchor (np.random.default_rng(42).choice over sorted clip ids, size min(25, n)); delta_clip(t) with horizontal d and vertical supplied/pose-detected contact lines.",
+   "No z-scoring in Phase 2: features.parquet holds raw unscaled features; z-scorers are fitted per role inside training folds only in later phases; 03 writes no scaler or fitted statistic.",
+   "seed=42; randomness is used only for the contact-check plot panel choice. Row order: clip_id asc, player asc (defense before offense), bin_index asc; arithmetic is deterministic float64 with float32 output.",
+   "b3d depth/size come from one camera and a guessed lens (README): absolute metre scale is approximate; features lean on ratios and per-player normalisation and outcomes report metres as-is. [CHECK]"
+  ]
  }
 }

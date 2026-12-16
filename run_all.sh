@@ -12,3 +12,6 @@ export PYARROW_NUM_THREADS="${PYARROW_NUM_THREADS:-2}"
 
 # Phase 1: preprocess
 "$PY" src/02_preprocess.py
+
+# Phase 2: features
+"$PY" src/03_features.py

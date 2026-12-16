@@ -1,13 +1,17 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-16 (PM, Phase 1 recovery)
+Last updated: 2026-12-16 (PM, Phase 2 recovery + sign-off)
 
 ## Phase
 
 - Phase 0 — canonicalize + audit — **DONE** (commit `ab98524`).
-- Phase 1 — preprocess (`02`) — **DONE** (2026-12-16; commit on master this cycle; 31/31 tests OK).
-- **Next: Phase 2 — features (`03_features.py`) → `artifacts/features.parquet`, `feature_definitions.md`.**
-  (TASK.md step 2.) Needs its own spec (`PHASE2_SPEC.md`) and a D20 notebook.
+- Phase 1 — preprocess (`02`) — **DONE** (commit `cbab104`; 31/31 tests OK).
+- Phase 2 — features (`03`) — **DONE** (2026-12-16, commit on master this cycle; **43/43 tests OK**,
+  463 s incl. the 03 determinism rerun). Outputs `artifacts/features.parquet` (6,298 rows × 55 cols),
+  `artifacts/outcomes.parquet` (1 row), `outputs/numbers.json["features"]`, `feature_definitions.md`,
+  `outputs/contact_check_plot.png`, D20 notebook `notebooks/03_phase2_features.ipynb`.
+- **Next: Phase 3 — Q1 baseline (`04_q1_baseline.py`)** per TASK.md step 3 (write `analysis_plan.md`
+  first, then run). Needs its own `PHASE3_SPEC.md` and a D20 notebook.
 
 ## Done
 
@@ -28,6 +32,41 @@ Last updated: 2026-12-16 (PM, Phase 1 recovery)
   `tests/test_checks.py` **31/31 OK (378 s)** including the 02 determinism rerun, added the missing
   D20 notebooks (Phase 0 + Phase 1, D25), updated STATE/DATA_NOTES/README, committed + pushed.
 - 2026-12-16 17:44 — body3d sample arrived and staged at `/mnt/project_data/body3d_sample` (D24).
+- 2026-12-16 19:04–22:15 — Phase 2 built by PM run `4f7a235b`: `PHASE2_SPEC.md`, `src/03_features.py`,
+  `notebooks/03_phase2_features.ipynb`, `feature_definitions.md`, `TestPhase2` (10 tests), `run_all.sh`.
+  **That PM died without a verdict** — the work was left uncommitted in the tree, STATE/DATA_NOTES
+  not updated (same failure mode as Phase 1).
+- 2026-12-16 23:00 — Phase 2 recovered by PM: inspected code + artifacts against `PHASE2_SPEC.md`,
+  ran `tests/test_checks.py` **43/43 OK (463 s)** incl. the 02 and 03 determinism reruns, ran notebook
+  03's code cells end-to-end (DONE, 78.5 s, peak RSS 711 MB, outputs content-identical except the
+  timestamp), updated STATE/DATA_NOTES/README, committed + pushed.
+
+## Phase 2 facts (from `outputs/numbers.json["features"]`, Pi run)
+
+- **Contact anchor:** 114/143 clips metadata (`clips.contact_frame`), 0 pose_body3d, 29/143 none
+  (no bin rows); by set A 75/89, B 39/54. `d` = **0.37207 m** (5th pct of pooled 4-wrist
+  wrist-to-opponent-torso-segment distance, 287 finite frames, 1 body3d clip); pose detector
+  detected 1/1 body3d clip; vs supplied: pose **+8 frames later**, within 5 frames 0/1, within 15 1/1.
+  `[CHECK]` (n=1 diagnostic on the fixture only).
+- **Window/bins:** 114/143 clips with bins, 0 empty windows; **6,298 rows**, 3,149 distinct clip×bin,
+  bins per clip 9/29/34 (min/median/max), bin index −3 … 30, frames per bin 1/6/6 — no minimum-frames
+  gate (1-frame bins kept). `n_bins_by_index` recorded.
+- **body3d coverage on this Pi: 1/143 clips** (A 1/89, B 0/54; 1/86 reps; 46/6,298 rows = 0.73 %),
+  root `/mnt/project_data/body3d_sample`, keypoint names from `keypoints(1).csv`. `b3d_*` (22 cols)
+  finite 44–46/6,298 rows; `n3d_*` (16 cols) finite 98.9–99.4 % of rows (all clips, pose3d smoothed).
+  Conor's laptop has all of body3d (D26) → b3d coverage is expected to be much higher there; the
+  script reports it per clip, never assumes it.
+- **Smoothing (body3d):** 12 Hz (from `qc_report.json`), 420 series (1 clip × 2 players × 70 kp × 3 coords),
+  0 skipped short. Identity check: 1 clip, 2,870 point-frames, median px error direct **13.24** vs
+  swapped **467.05**, direct closer in 1/1 clip (diagnostic only).
+- **Objective outcomes:** 1 clip (body3d + anchor + non-empty window); 0 degenerate axis;
+  `sep_threshold_m` = **1.875469** (q75 of pooled separation over 130 window frames);
+  `pair_displacement_m` 0.151 m, `rusher_passing_m` 1.375 m (passed 1/1), `time_to_separation_s`
+  0.984 s (censored 0/1). Agreement with grades **not estimable** (n=1, one class) — reported with
+  reason, not tuned.
+- **No z-scoring in 03**; raw unscaled features only; all floats rounded 6 dp in `numbers.json`.
+- **Runtime:** 78.5 s, peak RSS 711 MB on the Pi (1 body3d clip). Notebook 03 runs end-to-end:
+  `DONE — Phase 2 complete`.
 
 ## Phase 1 facts (from `artifacts/qc_report.json`)
 
@@ -80,20 +119,24 @@ Last updated: 2026-12-16 (PM, Phase 1 recovery)
 - D1–D4 setup; D5 one day of pose; D6 missing videos/body3d; D7 label = charting; D8 grades unusable; D9 superseded; D10 clips-as-sequences; D11 identity problem.
 - D12 (Conor): leave-one-year-out folds exactly as briefed; handle one-year degeneration without failing.
 - D13 identity resolution; D14 label mapping PROVISIONAL_P1_v1; D15 long-table jersey/order; D16 3D pelvis origin_zero; D17 vertical axis + usable definition; D18 geometry feasibility/body3d pending (update: sample received 2026-12-16); D19 swap proxy; D20 laptop/notebook-first; D21 bone-length check; D22 Phase 0 validation.
-- D23 Phase 1 preprocessing result (cutoffs, drops, smoothing 12 Hz, lookahead); D24 body3d sample received + disk flag; D25 D20 notebooks for Phases 0–1 (gap closed).
+- D23 Phase 1 preprocessing result (cutoffs, drops, smoothing 12 Hz, lookahead); D24 body3d sample received + disk flag; D25 D20 notebooks for Phases 0–1 (gap closed); D26 geometry settled — body3d shared frame is the plan of record (Conor has all of body3d); D27 Phase 2 features result + Pi body3d coverage (1/143 clips).
 
 ## Open with Conor
 
-- **P1 label mapping** (provisional `PROVISIONAL_P1_v1` in force).
-- **body3d:** sample received (D24). Is the full day coming? If yes, disk (4.7 GB free vs ~9 GB) needs a
-  decision; geometry / shared frame is the next cycle's design question (D7/D18).
-- **P3 geometry:** 2D pixels + field-line scale, or now body3d shared frame — Conor's call; do not bake
-  in a 2D-only design.
+- **P1 label mapping** (provisional `PROVISIONAL_P1_v1` in force; D14) — unchanged.
+- **CHECK items from Phase 2** (reported, not blockers): camera-up vertical; foot-floor pad-level
+  proxy; torso line = hip-mid→shoulder-mid; d rule = pooled 5th pct; rush axis; "passing" = pelvis
+  crossing at window end; separation threshold = pooled q75; body3d single-camera metre scale is
+  approximate (README guessed lens) → features use ratios/normalisation.
+- **body3d on the laptop:** Conor's run should show much higher b3d coverage than the Pi's 1/143;
+  the notebook reports it per clip. Absolute metre scale caveat stands.
 
 ## Next
 
-- Phase 2: `03_features.py` — contact definition, opponent body frame, OL/DL feature vectors, ~100 ms
-  bins, z-score per role inside training folds only, objective outcomes; outputs
-  `artifacts/features.parquet`, `feature_definitions.md`, `outputs/numbers.json["features"]`.
-  PM writes `PHASE2_SPEC.md` first. Include the D20 notebook in that phase's scope.
+- Phase 3 — Q1 baseline (`src/04_q1_baseline.py`): write `analysis_plan.md` first (hypotheses,
+  measurement times, bins, definition of "enough"), then run; OL and DL separately with opponent
+  technique covariates; win rate by quantile bin + 2D surface; spline logistic; hinge/change-point
+  "enough"; compensation interaction; robustness; validate against grades. Needs `PHASE3_SPEC.md`
+  and a D20 notebook; z-scoring per role inside training folds only (D12 leave-one-year-out, one-year
+  degeneration reported not crashed).
 - Keep the D12 fold handling: leave-one-year-out, no crash on one year.
