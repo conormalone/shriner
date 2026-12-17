@@ -10,7 +10,7 @@ Last updated: 2026-12-17 (PM, Phase 3 Q1 baseline)
   463 s incl. the 03 determinism rerun). Outputs `artifacts/features.parquet` (6,298 rows × 55 cols),
   `artifacts/outcomes.parquet` (1 row), `outputs/numbers.json["features"]`, `feature_definitions.md`,
   `outputs/contact_check_plot.png`, D20 notebook `notebooks/03_phase2_features.ipynb`.
-- Phase 3 — Q1 static contact baseline (`04`) — **DONE** (2026-12-17; see Phase 3 facts below).
+- Phase 3 — Q1 static contact baseline (`04`) — **DONE** (2026-12-17, commit `b45c942`; **55/55 tests OK**, 897 s incl. the 04 determinism rerun; see Phase 3 facts below).
   `analysis_plan.md` (pre-registered, unchanged), `PHASE3_SPEC.md`, `src/04_q1_baseline.py`,
   `artifacts/q1_rows_b3d.parquet` (6 rows), `artifacts/q1_rows_n3d.parquet` (468 rows),
   `outputs/q1_thresholds.csv` (288 rows), `outputs/q1_curves.parquet` (72 curves × 201 points),
@@ -52,7 +52,8 @@ Last updated: 2026-12-17 (PM, Phase 3 Q1 baseline)
   commit), then finished by PM: implemented the missing **robustness** variant recomputation
   (9 variants, `recompute_rows` entry point), applied the analysis plan's direction rule to the
   hinge (D29.2 deviation), added the flat-curve `note` + "Reported caveats" section (D31),
-  `TestPhase3` (12 tests), notebook 04, STATE/DATA_NOTES/README, `run_all.sh`; committed + pushed.
+  `TestPhase3` (12 tests), notebook 04, STATE/DATA_NOTES/README, `run_all.sh`; committed + pushed
+  (`b45c942`). Notebook 04 run end-to-end: `DONE — Phase 3 complete`.
 
 ## Phase 3 facts (from `outputs/numbers.json["q1_baseline"]`, Pi run, 1 body3d clip)
 
