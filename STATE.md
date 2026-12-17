@@ -1,6 +1,6 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-17 (PM, Phase 3 Q1 baseline)
+Last updated: 2026-12-17 (PM, notebook explicit-path rule D33)
 
 ## Phase
 
@@ -19,6 +19,25 @@ Last updated: 2026-12-17 (PM, Phase 3 Q1 baseline)
   `notebooks/04_phase3_q1_baseline.ipynb`, `TestPhase3` (12 tests).
 - **Next: Phase 4 (step 4) / step 5 coupled model** — Q1 is the static contact baseline the coupled
   model must beat out of sample (TASK.md step 5). No Phase 4 spec yet.
+
+
+## Standing rule — notebook paths (D33, Conor 2026-12-17 16:56 GMT)
+
+- **Every notebook in `notebooks/` carries one path cell at the top with explicit variables, each
+  marked `your path/variable here`. No notebook searches the machine for the data** (no candidate
+  lists, no env-var fallback in a notebook). Binding on all future PMs: new notebooks are written
+  this way from the start.
+- Variables: `repo` (folder holding `src/` and `analysis_plan.md`), `raw` (folder holding
+  `keypoints.csv` and `joints3d.csv`), `art` (default `repo/artifacts`), `out` (default
+  `repo/outputs`) and, where body3d is used, `body3d_root` (folder of `<clip_id>.npz`, `None` if
+  none). The cell prints every value it was given and the existence of every required file, then
+  raises naming the variable that is wrong.
+- The scripts still read `SHRINE_*` env vars; the notebook run cell passes its path variables to
+  the script through them, so `src/` is unchanged.
+- Enforced by `TestPhase3.test_notebooks_explicit_paths` (globs every `notebooks/*.ipynb`).
+- **On Conor's laptop:** `artifacts/` is gitignored, so a fresh clone has no Phase 0-2 artifacts.
+  Run `01` → `02` → `03` once (each with its path cell filled), then `04`. If the artifacts are
+  already on his machine, `04` alone is the notebook that produces the Q1 baseline.
 
 ## Done
 
@@ -54,6 +73,13 @@ Last updated: 2026-12-17 (PM, Phase 3 Q1 baseline)
   hinge (D29.2 deviation), added the flat-curve `note` + "Reported caveats" section (D31),
   `TestPhase3` (12 tests), notebook 04, STATE/DATA_NOTES/README, `run_all.sh`; committed + pushed
   (`b45c942`). Notebook 04 run end-to-end: `DONE — Phase 3 complete`.
+
+- 2026-12-17 16:56 (Conor) — **notebook path rule (D33)**: every notebook now has an explicit path
+  cell with `your path/variable here` and no auto-discovery (notebooks 01-04); `TestPhase3.
+  test_notebooks_explicit_paths` added; README/STATE/DATA_NOTES updated. Tests **56/56 OK (884.7 s)**;
+  the four config cells executed on this machine resolve the same `repo`/`raw`/`art`/`out`/
+  `body3d_root` as before, and unedited placeholders raise `FileNotFoundError` naming each variable.
+  No script, analysis input or output changed.
 
 ## Phase 3 facts (from `outputs/numbers.json["q1_baseline"]`, Pi run, 1 body3d clip)
 
@@ -171,7 +197,7 @@ Last updated: 2026-12-17 (PM, Phase 3 Q1 baseline)
 - D1–D4 setup; D5 one day of pose; D6 missing videos/body3d; D7 label = charting; D8 grades unusable; D9 superseded; D10 clips-as-sequences; D11 identity problem.
 - D12 (Conor): leave-one-year-out folds exactly as briefed; handle one-year degeneration without failing.
 - D13 identity resolution; D14 label mapping PROVISIONAL_P1_v1; D15 long-table jersey/order; D16 3D pelvis origin_zero; D17 vertical axis + usable definition; D18 geometry feasibility/body3d pending (update: sample received 2026-12-16); D19 swap proxy; D20 laptop/notebook-first; D21 bone-length check; D22 Phase 0 validation.
-- D23 Phase 1 preprocessing result (cutoffs, drops, smoothing 12 Hz, lookahead); D24 body3d sample received + disk flag; D25 D20 notebooks for Phases 0–1 (gap closed); D26 geometry settled — body3d shared frame is the plan of record (Conor has all of body3d); D27 Phase 2 features result + Pi body3d coverage (1/143 clips); D28 Phase 3 Q1 result; D29 the six spec-silent rulings (incl. the hinge direction-rule deviation); D30 robustness variants (missing in the unfinished run, added by PM); D31 CI/point oddity checked (honest reporting, not a bug); D32 TestPhase3.
+- D23 Phase 1 preprocessing result (cutoffs, drops, smoothing 12 Hz, lookahead); D24 body3d sample received + disk flag; D25 D20 notebooks for Phases 0–1 (gap closed); D26 geometry settled — body3d shared frame is the plan of record (Conor has all of body3d); D27 Phase 2 features result + Pi body3d coverage (1/143 clips); D28 Phase 3 Q1 result; D29 the six spec-silent rulings (incl. the hinge direction-rule deviation); D30 robustness variants (missing in the unfinished run, added by PM); D31 CI/point oddity checked (honest reporting, not a bug); D32 TestPhase3; **D33 standing rule — explicit notebook paths, `your path/variable here`, no auto-discovery.**
 
 ## Open with Conor
 

@@ -235,3 +235,32 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   hand centroid differs, jitter sigma/n_ok, drop-flag row counts), validation + definitions,
   numbers/prior blocks + rounded floats, 04 determinism (`--no-stamp`, NaN-aware table compare),
   Windows-safe source, notebook 04 structure. Old 43 tests kept.
+
+## PM decisions — notebooks (2026-12-17, Conor 16:56 GMT)
+
+- **D33 — STANDING RULE (Conor): explicit paths in every notebook, no auto-discovery.** Conor
+  (2026-12-17 16:56 GMT): *"Have the data locally now. Which notebook do I run? For this and all
+  future notebook, have a note 'your path/variable here' don't try to find it yourself."*
+  Every notebook in `notebooks/` now opens with an explicit path cell whose variables are each
+  marked `your path/variable here`, and **no notebook (or helper in a notebook) searches the
+  machine for the repo, the raw data, the artifacts, the outputs or body3d** — the candidate lists
+  (`cwd`, `~/pose-project`, `~/data/shrine`, `repo/data/shrine`, `repo.parent/body3d`,
+  `/mnt/project_data/body3d_sample`, env-var fallbacks) are removed. The variables are: `repo`
+  (folder holding `src/` and `analysis_plan.md`), `raw` (folder holding `keypoints.csv` and
+  `joints3d.csv`), `art` (default `repo/artifacts`), `out` (default `repo/outputs`) and, where the
+  phase uses body3d, `body3d_root` (folder of `<clip_id>.npz`; `None` if none). Applies to
+  notebooks `01`, `02`, `03`, `04`. The cell prints every value it was given and the existence of
+  each required file before raising; a wrong value fails with an error that names the variable.
+  Binding on all future PMs: **new notebooks are written this way from the start; no candidate
+  discovery, no env-var fallback in a notebook.** Enforced mechanically by
+  `TestPhase3.test_notebooks_explicit_paths` (globs every `notebooks/*.ipynb`, asserts the note is
+  present in the config cell and that the discovery helpers are absent). The scripts in `src/`
+  still accept `SHRINE_*` env vars — the notebook run cell passes its path variables to the script
+  through those env vars, so the script contract is unchanged and analysis inputs/outputs are
+  byte-identical. body3d on Conor's laptop (D26): set `body3d_root` to the folder holding the
+  `<clip_id>.npz` files; the notebook prints the npz count it finds there and the run reports
+  coverage per clip.
+  Validated: 56/56 tests OK (884.7 s, incl. the 02/03/04 determinism reruns); the four config cells
+  executed on this machine resolve the same `repo`, `raw`, `art`, `out`, `body3d_root` values as the
+  old resolver, and leaving the placeholders unedited raises `FileNotFoundError` listing each
+  variable it needs. `src/` untouched; no analysis input or output changed.

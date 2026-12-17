@@ -2558,6 +2558,25 @@ class TestPhase3(unittest.TestCase):
                       "SHRINE_BODY3D", "sys.executable", "analysis_plan.md"):
             self.assertIn(token, joined, f"notebook does not reference {token}")
 
+    # ---------------- 13. explicit paths in every notebook (D33) ----------------
+    def test_notebooks_explicit_paths(self):
+        nbs = sorted((REPO / "notebooks").glob("*.ipynb"))
+        self.assertGreaterEqual(len(nbs), 4, "expected the four phase notebooks")
+        for path in nbs:
+            nb = json.loads(path.read_text(encoding="utf-8"))
+            code = ["".join(c.get("source", [])) for c in nb.get("cells", [])
+                    if c.get("cell_type") == "code"]
+            joined = "\n".join(code)
+            self.assertIn("your path/variable here", joined,
+                          f"{path.name}: no 'your path/variable here' path note")
+            self.assertTrue(any("your path/variable here" in src and src.count("Path(") >= 2
+                                for src in code),
+                            f"{path.name}: the path note is not in the config cell")
+            for token in ("_repo_candidates", "_raw_candidates", "_b3d_candidates",
+                          "body3d candidate", "repo candidate"):
+                self.assertNotIn(token, joined,
+                                 f"{path.name}: still auto-discovers paths ({token})")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
