@@ -1,0 +1,289 @@
+block,role,time_bin,time_label,predictor,model,n_rows,n_events,enough,ci_low,ci_high,slope_before,slope_after,direction,status,reason
+b3d,OL,0,contact,pad_adv,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,pad_adv,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,pad_adv,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,pad_adv,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,pad_adv,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,0,contact,pad_adv,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,0,contact,inside_offset,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,inside_offset,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,inside_offset,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,inside_offset,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,inside_offset,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,0,contact,inside_offset,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,0,contact,pad_level,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,pad_level,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,pad_level,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,pad_level,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,pad_level,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,0,contact,pad_level,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,0,contact,hand_width,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,hand_width,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,hand_width,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,hand_width,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,0,contact,hand_width,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,0,contact,hand_width,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,2,plus_0.25s,pad_adv,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,pad_adv,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,pad_adv,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,pad_adv,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,pad_adv,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,2,plus_0.25s,pad_adv,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,2,plus_0.25s,inside_offset,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,inside_offset,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,inside_offset,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,inside_offset,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,inside_offset,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,2,plus_0.25s,inside_offset,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,2,plus_0.25s,pad_level,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,pad_level,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,pad_level,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,pad_level,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,pad_level,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,2,plus_0.25s,pad_level,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,2,plus_0.25s,hand_width,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,hand_width,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,hand_width,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,hand_width,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,2,plus_0.25s,hand_width,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,2,plus_0.25s,hand_width,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,5,plus_0.50s,pad_adv,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,pad_adv,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,pad_adv,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,pad_adv,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,pad_adv,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,5,plus_0.50s,pad_adv,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,5,plus_0.50s,inside_offset,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,inside_offset,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,inside_offset,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,inside_offset,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,inside_offset,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,5,plus_0.50s,inside_offset,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,5,plus_0.50s,pad_level,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,pad_level,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,pad_level,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,pad_level,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,pad_level,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,5,plus_0.50s,pad_level,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,5,plus_0.50s,hand_width,hinge,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,hand_width,hinge_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,hand_width,marginal_spline,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,hand_width,marginal_spline_adjusted,1,1,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,OL,5,plus_0.50s,hand_width,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,OL,5,plus_0.50s,hand_width,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,0,contact,pad_adv,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,pad_adv,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,pad_adv,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,pad_adv,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,pad_adv,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,0,contact,pad_adv,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,0,contact,inside_offset,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,inside_offset,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,inside_offset,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,inside_offset,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,inside_offset,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,0,contact,inside_offset,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,0,contact,pad_level,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,pad_level,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,pad_level,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,pad_level,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,pad_level,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,0,contact,pad_level,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,0,contact,hand_width,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,hand_width,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,hand_width,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,hand_width,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,0,contact,hand_width,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,0,contact,hand_width,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,2,plus_0.25s,pad_adv,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,pad_adv,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,pad_adv,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,pad_adv,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,pad_adv,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,2,plus_0.25s,pad_adv,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,2,plus_0.25s,inside_offset,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,inside_offset,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,inside_offset,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,inside_offset,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,inside_offset,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,2,plus_0.25s,inside_offset,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,2,plus_0.25s,pad_level,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,pad_level,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,pad_level,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,pad_level,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,pad_level,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,2,plus_0.25s,pad_level,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,2,plus_0.25s,hand_width,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,hand_width,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,hand_width,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,hand_width,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,2,plus_0.25s,hand_width,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,2,plus_0.25s,hand_width,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,5,plus_0.50s,pad_adv,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,pad_adv,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,pad_adv,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,pad_adv,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,pad_adv,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,5,plus_0.50s,pad_adv,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,5,plus_0.50s,inside_offset,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,inside_offset,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,inside_offset,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,inside_offset,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,inside_offset,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,5,plus_0.50s,inside_offset,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,5,plus_0.50s,pad_level,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,pad_level,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,pad_level,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,pad_level,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,pad_level,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,5,plus_0.50s,pad_level,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,5,plus_0.50s,hand_width,hinge,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,hand_width,hinge_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,hand_width,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,hand_width,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
+b3d,DL,5,plus_0.50s,hand_width,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+b3d,DL,5,plus_0.50s,hand_width,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
+n3d,OL,0,contact,trunk_lean,hinge,54,26,,34.948300,57.040388,0.022939,-0.132938,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.015807 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,trunk_lean,hinge_adjusted,54,26,,34.948300,57.040388,-0.035253,-0.119633,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000000 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,trunk_lean,marginal_spline,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.087611 <= 0 (direction: decreasing)
+n3d,OL,0,contact,trunk_lean,marginal_spline_adjusted,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.189889 <= 0 (direction: decreasing)
+n3d,OL,0,contact,trunk_lean,within_player_hinge,38,20,,-8.971257,10.058584,-0.244836,0.046816,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,0,contact,trunk_lean,within_player_marginal_spline,38,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.035657)
+n3d,OL,0,contact,wrist_elev,hinge,54,26,,-0.893886,-0.417700,9.181252,-0.189347,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.010646 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,wrist_elev,hinge_adjusted,54,26,-0.893886,-0.893886,-0.417700,18.490975,2.086641,increasing,ok,
+n3d,OL,0,contact,wrist_elev,marginal_spline,54,26,-1.103997,-1.103997,-0.217049,,,increasing,ok,
+n3d,OL,0,contact,wrist_elev,marginal_spline_adjusted,54,26,-0.388490,-0.723087,-0.230876,,,increasing,ok,
+n3d,OL,0,contact,wrist_elev,within_player_hinge,38,20,,-0.196991,0.161669,5.858993,-4.661201,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.233681 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,wrist_elev,within_player_marginal_spline,38,20,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.128638 <= 0 (direction: decreasing)
+n3d,OL,0,contact,elbow,hinge,54,26,98.541486,85.915806,109.039179,0.057033,-0.093389,increasing,ok,
+n3d,OL,0,contact,elbow,hinge_adjusted,54,26,98.541486,88.136014,104.229132,0.092034,-0.177294,increasing,ok,
+n3d,OL,0,contact,elbow,marginal_spline,54,26,90.623045,87.388965,98.719832,,,increasing,ok,
+n3d,OL,0,contact,elbow,marginal_spline_adjusted,54,26,90.623045,86.510467,100.361472,,,increasing,ok,
+n3d,OL,0,contact,elbow,within_player_hinge,38,20,1.678812,-11.859198,13.506797,0.145588,-0.038094,increasing,ok,
+n3d,OL,0,contact,elbow,within_player_marginal_spline,38,20,3.955798,0.485860,12.531607,,,increasing,ok,
+n3d,OL,0,contact,knee,hinge,54,26,,102.397800,128.086599,-0.005869,-0.228805,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.018695 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,knee,hinge_adjusted,54,26,,102.397800,128.086599,-0.107946,0.067883,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,0,contact,knee,marginal_spline,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.065192 <= 0 (direction: decreasing)
+n3d,OL,0,contact,knee,marginal_spline_adjusted,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.031531 <= 0 (direction: decreasing)
+n3d,OL,0,contact,knee,within_player_hinge,38,20,,8.371517,9.803480,-0.032296,26.713042,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.061334 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,knee,within_player_marginal_spline,38,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.016027)
+n3d,OL,2,plus_0.25s,trunk_lean,hinge,54,26,,30.497966,51.052556,0.657302,-0.068437,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.184672 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,trunk_lean,hinge_adjusted,54,26,,30.497966,34.826241,0.743172,-0.092491,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.225311 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,trunk_lean,marginal_spline,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.061948 <= 0 (direction: decreasing)
+n3d,OL,2,plus_0.25s,trunk_lean,marginal_spline_adjusted,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.109572 <= 0 (direction: decreasing)
+n3d,OL,2,plus_0.25s,trunk_lean,within_player_hinge,38,20,,-6.850390,5.442350,0.739871,-0.000395,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000529 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,trunk_lean,within_player_marginal_spline,38,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.024908)
+n3d,OL,2,plus_0.25s,wrist_elev,hinge,54,26,,-0.863956,-0.369992,-16.668796,2.119171,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,2,plus_0.25s,wrist_elev,hinge_adjusted,54,26,,-0.863956,-0.369992,-16.013554,3.475375,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,2,plus_0.25s,wrist_elev,marginal_spline,54,26,-0.101768,-0.984180,0.009443,,,increasing,ok,
+n3d,OL,2,plus_0.25s,wrist_elev,marginal_spline_adjusted,54,26,-0.070064,-0.893290,-0.035190,,,increasing,ok,
+n3d,OL,2,plus_0.25s,wrist_elev,within_player_hinge,38,20,,-0.201500,0.178121,-13.919219,3.074410,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,2,plus_0.25s,wrist_elev,within_player_marginal_spline,38,20,-0.396789,-0.396789,0.305587,,,increasing,ok,
+n3d,OL,2,plus_0.25s,elbow,hinge,54,26,71.854174,67.709246,110.469294,0.121218,0.000878,increasing,ok,
+n3d,OL,2,plus_0.25s,elbow,hinge_adjusted,54,26,67.709246,67.709246,110.469294,0.123430,0.003817,increasing,ok,
+n3d,OL,2,plus_0.25s,elbow,marginal_spline,54,26,89.178107,57.851952,126.396920,,,increasing,ok,
+n3d,OL,2,plus_0.25s,elbow,marginal_spline_adjusted,54,26,57.851952,80.939552,131.305089,,,increasing,ok,
+n3d,OL,2,plus_0.25s,elbow,within_player_hinge,38,20,13.114947,-14.647341,13.114947,0.034601,-0.060325,increasing,ok,
+n3d,OL,2,plus_0.25s,elbow,within_player_marginal_spline,38,20,1.833677,-2.500162,20.068614,,,increasing,ok,
+n3d,OL,2,plus_0.25s,knee,hinge,54,26,,106.777455,133.525468,-0.164378,0.013344,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,2,plus_0.25s,knee,hinge_adjusted,54,26,,106.777455,133.525468,-0.130999,0.027149,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,2,plus_0.25s,knee,marginal_spline,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.006614 <= 0 (direction: decreasing)
+n3d,OL,2,plus_0.25s,knee,marginal_spline_adjusted,54,26,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.035368)
+n3d,OL,2,plus_0.25s,knee,within_player_hinge,38,20,,-10.252036,9.868236,-0.008944,0.733404,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.027195 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,knee,within_player_marginal_spline,38,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.047973)
+n3d,OL,5,plus_0.50s,trunk_lean,hinge,54,26,41.244331,36.105158,50.217486,0.118586,-0.161943,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,hinge_adjusted,54,26,46.069867,35.280570,50.217486,0.159211,-0.326052,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,marginal_spline,54,26,38.230226,36.882679,42.045620,,,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,marginal_spline_adjusted,54,26,39.577773,35.761111,45.237469,,,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,within_player_hinge,38,20,-11.245850,-11.245850,3.210359,14.252803,0.008753,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,within_player_marginal_spline,38,20,3.606358,0.413679,15.073403,,,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,hinge,54,26,-0.817372,-0.817372,-0.169858,27.092111,0.186375,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,hinge_adjusted,54,26,-0.817372,-0.817372,-0.223240,31.753882,0.586651,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,marginal_spline,54,26,-0.542406,-0.995314,-0.056004,,,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,marginal_spline_adjusted,54,26,-0.482094,-0.995314,-0.056686,,,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,within_player_hinge,38,20,0.170069,-0.295234,0.259625,2.354318,-8.011756,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,within_player_marginal_spline,38,20,-0.091533,-0.469840,0.226509,,,increasing,ok,
+n3d,OL,5,plus_0.50s,elbow,hinge,54,26,,65.994728,103.790681,0.243799,-0.003636,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.018639 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,elbow,hinge_adjusted,54,26,,65.994728,103.790681,0.210162,-0.022714,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.020243 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,elbow,marginal_spline,54,26,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.015699)
+n3d,OL,5,plus_0.50s,elbow,marginal_spline_adjusted,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.059771 <= 0 (direction: decreasing)
+n3d,OL,5,plus_0.50s,elbow,within_player_hinge,38,20,,-12.746036,-7.494120,-34.104500,0.057157,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,5,plus_0.50s,elbow,within_player_marginal_spline,38,20,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.077348 <= 0 (direction: decreasing)
+n3d,OL,5,plus_0.50s,knee,hinge,54,26,,112.100827,129.972601,-0.709247,0.047792,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,5,plus_0.50s,knee,hinge_adjusted,54,26,,112.100827,131.466393,-0.077080,0.136256,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.005025 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,knee,marginal_spline,54,26,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.056537)
+n3d,OL,5,plus_0.50s,knee,marginal_spline_adjusted,54,26,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.057358)
+n3d,OL,5,plus_0.50s,knee,within_player_hinge,38,20,,-1.755513,9.698861,-0.193167,0.413016,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.110536 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,knee,within_player_marginal_spline,38,20,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.012338 <= 0 (direction: decreasing)
+n3d,DL,0,contact,trunk_lean,hinge,52,19,,22.923076,61.096267,-0.054269,0.149401,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.227890 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,trunk_lean,hinge_adjusted,52,19,,22.923076,61.096267,-0.061585,0.222680,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.242602 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,trunk_lean,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.172543 <= 0 (direction: decreasing)
+n3d,DL,0,contact,trunk_lean,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.191589 <= 0 (direction: decreasing)
+n3d,DL,0,contact,trunk_lean,within_player_hinge,28,12,,-12.317926,11.700021,0.285917,-0.133338,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.379552 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,trunk_lean,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.261599 <= 0 (direction: decreasing)
+n3d,DL,0,contact,wrist_elev,hinge,52,19,,-0.867519,-0.333316,35.019340,-0.935855,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.064350 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,wrist_elev,hinge_adjusted,52,19,,-0.867519,-0.333316,37.610692,-0.288005,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.017879 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,wrist_elev,marginal_spline,52,19,-1.022127,-1.022127,-0.515921,,,increasing,ok,
+n3d,DL,0,contact,wrist_elev,marginal_spline_adjusted,52,19,-0.705682,-1.022127,-0.429990,,,increasing,ok,
+n3d,DL,0,contact,wrist_elev,within_player_hinge,28,12,-0.175975,-0.175975,0.225753,20.377922,0.178334,increasing,ok,
+n3d,DL,0,contact,wrist_elev,within_player_marginal_spline,28,12,-0.025162,-0.315239,0.193957,,,increasing,ok,
+n3d,DL,0,contact,elbow,hinge,52,19,,77.463378,122.189716,-0.044266,-0.005636,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.028932 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,elbow,hinge_adjusted,52,19,,77.463378,122.189716,-0.009217,-0.034065,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.015145 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,elbow,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.075081 <= 0 (direction: decreasing)
+n3d,DL,0,contact,elbow,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.086855 <= 0 (direction: decreasing)
+n3d,DL,0,contact,elbow,within_player_hinge,28,12,,-19.346889,25.938925,-0.071473,0.108168,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.328842 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,elbow,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.195977 <= 0 (direction: decreasing)
+n3d,DL,0,contact,knee,hinge,52,19,,95.932903,126.034752,-0.014750,0.244223,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.044408 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,knee,hinge_adjusted,52,19,,95.932903,126.034752,-0.002270,0.296692,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.002057 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,knee,marginal_spline,52,19,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.029477)
+n3d,DL,0,contact,knee,marginal_spline_adjusted,52,19,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.045770)
+n3d,DL,0,contact,knee,within_player_hinge,28,12,,-7.104106,7.757731,-0.555898,0.006593,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,DL,0,contact,knee,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.065016 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,trunk_lean,hinge,52,19,,38.759467,55.645499,-0.147920,0.093022,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.400837 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,trunk_lean,hinge_adjusted,52,19,,38.759467,55.645499,-0.224015,0.107522,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.134510 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,trunk_lean,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.296410 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,trunk_lean,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.346691 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,trunk_lean,within_player_hinge,28,12,,-12.165117,13.712581,-0.017787,-0.251464,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.568595 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,trunk_lean,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.521181 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,wrist_elev,hinge,52,19,-0.825497,-0.825497,-0.239501,26.471377,0.815199,increasing,ok,
+n3d,DL,2,plus_0.25s,wrist_elev,hinge_adjusted,52,19,-0.405600,-0.825497,-0.239501,7.658089,-0.413036,increasing,ok,
+n3d,DL,2,plus_0.25s,wrist_elev,marginal_spline,52,19,-0.599679,-0.634206,0.192140,,,increasing,ok,
+n3d,DL,2,plus_0.25s,wrist_elev,marginal_spline_adjusted,52,19,-0.010723,-0.645123,-0.185717,,,increasing,ok,
+n3d,DL,2,plus_0.25s,wrist_elev,within_player_hinge,28,12,,0.047840,0.112443,3.439399,271.876028,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,DL,2,plus_0.25s,wrist_elev,within_player_marginal_spline,28,12,0.254060,0.163498,0.328925,,,increasing,ok,
+n3d,DL,2,plus_0.25s,elbow,hinge,52,19,,96.754763,118.040855,-0.009681,0.359777,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.055131 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,elbow,hinge_adjusted,52,19,,108.895433,118.040855,-0.014667,0.499032,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.017918 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,elbow,marginal_spline,52,19,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.040307)
+n3d,DL,2,plus_0.25s,elbow,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.040003 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,elbow,within_player_hinge,28,12,,2.057492,17.421656,-0.034269,0.242940,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.160139 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,elbow,within_player_marginal_spline,28,12,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.029884)
+n3d,DL,2,plus_0.25s,knee,hinge,52,19,,100.920173,125.926304,0.266051,-0.004982,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.016801 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,knee,hinge_adjusted,52,19,100.920173,100.920173,125.926304,0.280281,0.056378,increasing,ok,
+n3d,DL,2,plus_0.25s,knee,marginal_spline,52,19,115.848951,110.826429,117.457752,,,increasing,ok,
+n3d,DL,2,plus_0.25s,knee,marginal_spline_adjusted,52,19,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.053463)
+n3d,DL,2,plus_0.25s,knee,within_player_hinge,28,12,-3.558865,-6.548778,5.651211,5.696100,0.040115,increasing,ok,
+n3d,DL,2,plus_0.25s,knee,within_player_marginal_spline,28,12,2.648079,0.757522,3.641655,,,increasing,ok,
+n3d,DL,5,plus_0.50s,trunk_lean,hinge,52,19,,17.633728,42.323985,-0.190922,0.007416,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,DL,5,plus_0.50s,trunk_lean,hinge_adjusted,52,19,,17.633728,42.323985,0.155460,-0.000702,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000000 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,trunk_lean,marginal_spline,52,19,13.726394,25.790735,35.857669,,,increasing,ok,
+n3d,DL,5,plus_0.50s,trunk_lean,marginal_spline_adjusted,52,19,13.726394,22.493045,54.032636,,,increasing,ok,
+n3d,DL,5,plus_0.50s,trunk_lean,within_player_hinge,28,12,,-12.406033,12.406033,-0.004277,-0.724395,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.016263 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,trunk_lean,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.074917 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,wrist_elev,hinge,52,19,,-0.822598,-0.067067,-7.630542,-0.501235,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.055942 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,wrist_elev,hinge_adjusted,52,19,,-0.822598,-0.067067,-9.872991,0.523168,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,DL,5,plus_0.50s,wrist_elev,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.102542 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,wrist_elev,marginal_spline_adjusted,52,19,-0.959513,-0.959513,-0.057339,,,increasing,ok,
+n3d,DL,5,plus_0.50s,wrist_elev,within_player_hinge,28,12,,-0.223630,-0.103317,-35.578880,2.604022,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,DL,5,plus_0.50s,wrist_elev,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.002058 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,elbow,hinge,52,19,,67.448945,110.188755,-0.017660,0.072534,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.108753 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,elbow,hinge_adjusted,52,19,,67.448945,110.188755,-0.018072,0.103776,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000038 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,elbow,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.013878 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,elbow,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.030312 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,elbow,within_player_hinge,28,12,,-13.835367,14.746166,-0.054386,0.947410,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.241035 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,elbow,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.094563 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,knee,hinge,52,19,,103.184453,109.152962,0.342055,-0.059150,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.191015 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,knee,hinge_adjusted,52,19,,103.184453,110.634024,0.349742,-0.066302,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000102 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,knee,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.068553 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,knee,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.084649 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,knee,within_player_hinge,28,12,,-10.194672,-2.615557,0.271200,-0.140091,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.322464 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,knee,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.091161 <= 0 (direction: decreasing)

@@ -1,6 +1,6 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-16 (PM, Phase 2 recovery + sign-off)
+Last updated: 2026-12-17 (PM, Phase 3 Q1 baseline)
 
 ## Phase
 
@@ -10,8 +10,15 @@ Last updated: 2026-12-16 (PM, Phase 2 recovery + sign-off)
   463 s incl. the 03 determinism rerun). Outputs `artifacts/features.parquet` (6,298 rows × 55 cols),
   `artifacts/outcomes.parquet` (1 row), `outputs/numbers.json["features"]`, `feature_definitions.md`,
   `outputs/contact_check_plot.png`, D20 notebook `notebooks/03_phase2_features.ipynb`.
-- **Next: Phase 3 — Q1 baseline (`04_q1_baseline.py`)** per TASK.md step 3 (write `analysis_plan.md`
-  first, then run). Needs its own `PHASE3_SPEC.md` and a D20 notebook.
+- Phase 3 — Q1 static contact baseline (`04`) — **DONE** (2026-12-17; see Phase 3 facts below).
+  `analysis_plan.md` (pre-registered, unchanged), `PHASE3_SPEC.md`, `src/04_q1_baseline.py`,
+  `artifacts/q1_rows_b3d.parquet` (6 rows), `artifacts/q1_rows_n3d.parquet` (468 rows),
+  `outputs/q1_thresholds.csv` (288 rows), `outputs/q1_curves.parquet` (72 curves × 201 points),
+  `outputs/q1_baseline.md`, `outputs/q1_baseline_primary.png` (b3d), `outputs/q1_baseline_proxy.png`
+  (n3d), `outputs/numbers.json["q1_baseline"]`, D20 notebook
+  `notebooks/04_phase3_q1_baseline.ipynb`, `TestPhase3` (12 tests).
+- **Next: Phase 4 (step 4) / step 5 coupled model** — Q1 is the static contact baseline the coupled
+  model must beat out of sample (TASK.md step 5). No Phase 4 spec yet.
 
 ## Done
 
@@ -39,7 +46,51 @@ Last updated: 2026-12-16 (PM, Phase 2 recovery + sign-off)
 - 2026-12-16 23:00 — Phase 2 recovered by PM: inspected code + artifacts against `PHASE2_SPEC.md`,
   ran `tests/test_checks.py` **43/43 OK (463 s)** incl. the 02 and 03 determinism reruns, ran notebook
   03's code cells end-to-end (DONE, 78.5 s, peak RSS 711 MB, outputs content-identical except the
-  timestamp), updated STATE/DATA_NOTES/README, committed + pushed.
+  timestamp), updated STATE/DATA_NOTES/README, committed + pushed (3caa279: Phase 3 spec + plan).
+- 2026-12-17 — Phase 3 built by the previous PM run (only Part A landed: `src/04_q1_baseline.py`, the
+  outputs on disk, `numbers.json["q1_baseline"]` merged, no tests / notebook / robustness / docs /
+  commit), then finished by PM: implemented the missing **robustness** variant recomputation
+  (9 variants, `recompute_rows` entry point), applied the analysis plan's direction rule to the
+  hinge (D29.2 deviation), added the flat-curve `note` + "Reported caveats" section (D31),
+  `TestPhase3` (12 tests), notebook 04, STATE/DATA_NOTES/README, `run_all.sh`; committed + pushed.
+
+## Phase 3 facts (from `outputs/numbers.json["q1_baseline"]`, Pi run, 1 body3d clip)
+
+- **Inputs:** clips 143, reps 86, feature rows 6,298 (bins 0/2/5: 684 rows, 114 clips), years [2026]
+  → one fold, no held-out year (D12); labelled reps OL 57/86, DL 57/86; label mapping
+  PROVISIONAL_P1_v1. body3d root `/mnt/project_data/body3d_sample`: **1/143 clips** (the Pi has
+  one clip); Conor's laptop has all of body3d (D26).
+- **Analysis rows:** b3d **6** rows (6 groups, 0 dropped: 1 clip × 2 roles × 3 times); n3d **468**
+  rows (468 groups, 0 dropped). Per role/time cell: b3d 1 row (1 clip), n3d 78 rows (114 clip
+  rows, 25 OL / 24 DL players), n_events 26 OL / 19 DL at every time.
+- **Models:** 48 cells (2 blocks × 2 roles × 3 times × 4 headline predictors) × 6 threshold models
+  = 288 CSV rows. b3d: every model `not_estimable` (n_rows = 1, no label) — reported, never faked.
+  n3d hinge: 5/24 unadjusted and 7/24 adjusted `ok`, 4+4 `no_saturation`, 15+13
+  `not_applicable_direction` (D29.2), 0 not estimable in the n3d block (n_rows 30–54 per cell).
+  n3d marginal-gain: 10/24 unadjusted `ok` with CI.
+- **Headline n3d enough values (unadjusted marginal-gain, time_bin 0 = contact):**
+  OL wrist_elev −1.103997 CI [−1.104, −0.217] (n_rows 54, 26 events); OL elbow 90.623045
+  CI [87.389, 98.720] (54, 26); DL wrist_elev −1.022127 CI [−1.022, −0.516] (52, 19); DL knee
+  `not_reached`; OL and DL trunk_lean `not_applicable_direction` at contact. The exact per-cell
+  status, enough and reason for all 48 cells are in `outputs/q1_thresholds.csv`.
+- **Compensation:** interaction LRT reported per cell with n_rows/n_events (n3d n_rows 52–54);
+  good-low vs bad-low 2×2 with player-clustered CI; b3d folding split available only for the one
+  b3d clip (n=1 → not estimable), n3d folding split `applicable: false`.
+- **Within-player:** per cell, e.g. n3d DL contact trunk_lean: 12 players, 28 rows, 12 events, 12
+  players with variation, 18 rows excluded (no player_id).
+- **Robustness:** 9 variants recomputed from source (`base`, `smoothing_8hz`, `smoothing_16hz`,
+  `anchor_pose_dq025`, `anchor_pose_dq10`, `norm_alt`, `hand_centroid`, `jitter_noise` 10 reps,
+  `drop_flag_excluded`); n3d records `applicable: false` for the 4 b3d-only variants. `base`
+  reproduces the stored rows (≤1e-5). d_q05 0.37207 (= 03's d), d_q0.025 0.256224 (pose anchor 0/1),
+  d_q0.10 0.601386 (1/1); J_b3d 0.020240 → sigma 0.008263; J_n3d 0.003120 → sigma 0.001274;
+  drop_flag_excluded removed 0 b3d / 42 n3d rows (7 flagged reps × 3 × 2).
+- **Validation:** label AUC (raw x + in-sample spline) and clip-level Spearman vs the objective
+  outcomes, per cell with n and reason; analyst grades unavailable on this release (D8).
+- **Reported caveats:** 4/20 marginal `ok` rows have a percentile CI excluding the point; 6/20 are
+  flat-curve left-edge thresholds (gain_max < 0.01 per step) — noted in the model dict and in
+  `q1_baseline.md` (D31).
+- **Runtime:** 400.8 s, peak RSS 720 MB (170 s fitting + 225 s robustness). Tests incl. 04
+  determinism rerun; notebook 04 runs end-to-end (`DONE — Phase 3 complete`).
 
 ## Phase 2 facts (from `outputs/numbers.json["features"]`, Pi run)
 
@@ -119,7 +170,7 @@ Last updated: 2026-12-16 (PM, Phase 2 recovery + sign-off)
 - D1–D4 setup; D5 one day of pose; D6 missing videos/body3d; D7 label = charting; D8 grades unusable; D9 superseded; D10 clips-as-sequences; D11 identity problem.
 - D12 (Conor): leave-one-year-out folds exactly as briefed; handle one-year degeneration without failing.
 - D13 identity resolution; D14 label mapping PROVISIONAL_P1_v1; D15 long-table jersey/order; D16 3D pelvis origin_zero; D17 vertical axis + usable definition; D18 geometry feasibility/body3d pending (update: sample received 2026-12-16); D19 swap proxy; D20 laptop/notebook-first; D21 bone-length check; D22 Phase 0 validation.
-- D23 Phase 1 preprocessing result (cutoffs, drops, smoothing 12 Hz, lookahead); D24 body3d sample received + disk flag; D25 D20 notebooks for Phases 0–1 (gap closed); D26 geometry settled — body3d shared frame is the plan of record (Conor has all of body3d); D27 Phase 2 features result + Pi body3d coverage (1/143 clips).
+- D23 Phase 1 preprocessing result (cutoffs, drops, smoothing 12 Hz, lookahead); D24 body3d sample received + disk flag; D25 D20 notebooks for Phases 0–1 (gap closed); D26 geometry settled — body3d shared frame is the plan of record (Conor has all of body3d); D27 Phase 2 features result + Pi body3d coverage (1/143 clips); D28 Phase 3 Q1 result; D29 the six spec-silent rulings (incl. the hinge direction-rule deviation); D30 robustness variants (missing in the unfinished run, added by PM); D31 CI/point oddity checked (honest reporting, not a bug); D32 TestPhase3.
 
 ## Open with Conor
 
@@ -130,6 +181,10 @@ Last updated: 2026-12-16 (PM, Phase 2 recovery + sign-off)
   approximate (README guessed lens) → features use ratios/normalisation.
 - **body3d on the laptop:** Conor's run should show much higher b3d coverage than the Pi's 1/143;
   the notebook reports it per clip. Absolute metre scale caveat stands.
+- **Phase 3 [CHECK] items:** hinge/spline functional form; n3d trunk lean / wrist elevation as
+  proxies for "low" and "hands inside"; step units for degree predictors (3.6° = 0.02×180°).
+- **Q1 is in-sample and descriptive** (one year → one fold); the out-of-sample claim belongs to
+  step 7.
 
 ## Next
 

@@ -144,3 +144,94 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   determinism reruns); notebook 03 verified end-to-end (`DONE — Phase 2 complete`). No gates, no
   drops. [CHECK] items: camera-up vertical, foot-floor pad level, torso line, d rule, rush axis,
   "passing", separation threshold, single-camera metre scale. Labels still PROVISIONAL_P1_v1 (D14).
+
+## PM decisions — Phase 3 (2026-12-17)
+
+- **D28 — Phase 3 Q1 static contact baseline result (04).** `src/04_q1_baseline.py` writes
+  `artifacts/q1_rows_b3d.parquet` (6 rows: 1 body3d clip × 2 roles × 3 times),
+  `artifacts/q1_rows_n3d.parquet` (468 rows: 78 role-rep groups × 3 times × 2 roles),
+  `outputs/q1_thresholds.csv` (288 rows = 48 block×role×time×predictor cells × 6 models),
+  `outputs/q1_curves.parquet` (72 curves × 201 points), `outputs/q1_baseline.md`,
+  `outputs/q1_baseline_primary.png` (b3d) and `outputs/q1_baseline_proxy.png` (n3d), and merges
+  `numbers.json["q1_baseline"]` (`meta`, `label_mapping`, `audit`, `preprocess`, `features` byte-
+  identical before and after). Runtime 400.8 s, peak RSS 720 MB on the Pi (1 body3d clip):
+  170 s model fitting + 225 s robustness recomputation. Labels PROVISIONAL_P1_v1; one year → one
+  fold → every Q1 number in-sample and descriptive (D12). No gates anywhere.
+- **D29 — Six spec-silent rulings from the coder, resolved by the PM (each implemented as stated,
+  none of them a new method).**
+  1. *Bootstrap refits hold the point fit's knots fixed* (alternative reading: recompute the
+     q10/q50/q90 knots per replicate). Reason: the registered CI is uncertainty in the location of
+     the threshold on the fitted basis; re-deriving knots per replicate would move the basis under
+     each replicate and make the percentile of `enough` compare different curves. The knots of the
+     point fit are used in every replicate (recorded in `definition.marginal_gain`).
+  2. *Hinge and the analysis plan's direction rule* — **explicit deviation from
+     `PHASE3_SPEC.md` §4a.** The spec's hinge status vocabulary is `ok` / `no_saturation` only;
+     `analysis_plan.md` (pre-registered, not edited) says "If the central 50% slope of the predictor
+     is ≤ 0, the direction is reported and the threshold is not applicable — the hypothesis is not
+     inverted." Applied to the hinge as well: the hinge's own `p(q75) − p(q25)` (≤ 0) now returns
+     `status = not_applicable_direction`, `enough = null`, with breakpoint, slopes and profile CI
+     kept. Effect on this run: 15/24 unadjusted and 13/24 adjusted hinge cells moved from
+     `ok`/`no_saturation` to `not_applicable_direction`; 5 unadjusted / 7 adjusted hinge cells
+     remain `ok`. Without it, 8 + 7 cells would have reported a saturation point on a decreasing
+     curve. `analysis_plan.md` is unchanged; this entry is the deviation record.
+  3. *`not_estimable(reason, n_rows, n_events, status)` signature* instead of the spec's single
+     argument. Reason: the spec's own model dicts require `n_rows` and `n_events` on every
+     non-estimable entry, which a one-argument helper cannot carry; the reason string still names
+     the failing condition and the counts.
+  4. *Duplicate quantile knots collapse* to the distinct set (3 knots at q10/q50/q90 → 2 distinct
+     knots → linear basis `[x]`; 1 distinct → `degenerate_knots`). 0/48 spline fits collapsed here
+     (reported in `qc_notes` with its denominator).
+  5. *Determinism comparison of parquet tables is NaN-aware* — Arrow's `Table.equals` returns False
+     when a float column has NaN (NaN != NaN), which would flag `q1_rows_n3d` purely from NaN
+     asymmetry. `tests/test_checks.py` uses the existing `_tables_equal_nan` helper for both row
+     tables and the curves file.
+  6. *`qc_notes` embeds the body3d candidate list*, so it is environment-dependent: a rerun must
+     resolve `SHRINE_BODY3D` the same way as the main run or the JSON hash differs on that string
+     only. The determinism test sets `SHRINE_BODY3D` to the root recorded in
+     `inputs.body3d.root`.
+- **D30 — Robustness variants: first pass was missing them, PM implemented them.** The unfinished
+  PM run had written `robustness: {}` and the `qc_notes` line "0 variants recorded". PM added the
+  full variant recomputation from source (PHASE3_SPEC "Robustness" table): `base`,
+  `smoothing_8hz`, `smoothing_16hz`, `anchor_pose_dq025`, `anchor_pose_dq10`, `norm_alt`,
+  `hand_centroid`, `jitter_noise` (10 replicates), `drop_flag_excluded`; n3d records
+  `applicable: false` + note for the four b3d-only variants. Recomputed in one pass over clips
+  (2 passes over `clean_trajectories` per clip: pass 1 pooled delta quantiles + jitter sigma,
+  pass 2 variant rows), reusing 03's helpers by import. Checked: the `base` variant reproduces the
+  stored analysis rows to ≤ 1e-5 (float32 storage vs float64 recompute, tolerance 1e-4).
+  Parameters this run: pooled d_q05 0.37207 (matches 03), d_q0.025 0.256224, d_q0.10 0.601386
+  (pose anchor found 0/1 and 1/1 body3d clips; dq025 produced no 5-frame run below the cutoff —
+  reported as 0 rows, not a failure); J_b3d 0.020240, sigma_b3d 0.008263; J_n3d 0.003120,
+  sigma_n3d 0.001274; hand-centroid wrist fallback frames 0; drop_flag_excluded removed 0 b3d rows
+  and 42 n3d rows (7 flagged reps × 3 times × 2 roles). `base` n3d and `smoothing_8hz` n3d differ
+  (trunk_lean max |Δ| > 1e-6) as they must. **Recorded choice:** variant models are point
+  estimates (bootstrap CI not recomputed, `n_boot = 0`, `ci_reason` says so) — the registered
+  B = 500 player-clustered bootstrap is reported for the headline models only; 500 refits ×
+  24 cells × 8 variants would be a different computation, not the pre-registered one.
+- **D31 — Flagged CI/point oddity checked: honest reporting, not a bug.** DL, +0.50 s, `trunk_lean`,
+  `marginal_spline`: `enough = 13.726394`, CI [25.790735, 35.857669] does not contain the point,
+  `n_boot_ok = 62/500`. Checked: the fitted curve's per-step marginal gain over the whole observed
+  range maxes at `gain_max = 0.005246`, i.e. below the 0.01 floor everywhere. By the pre-registered
+  definition ("the smallest grid x such that g < 0.01 for every later grid x") the answer is
+  therefore the left edge of the grid, `enough = x_min = 13.726394` — the point 13.73. The bootstrap
+  (62 successful replicates of 500; the rest degenerate or not `ok`) yields `ok` thresholds
+  scattered over 25–36, so the percentile CI sits above the point. Both are correct for the rule as
+  written. **Resolution: report both, hide neither.** The code attaches a `note` to any `ok`
+  marginal result whose `gain_max < 0.01` (enough is the grid's left edge; the criterion is already
+  satisfied at the minimum) and emits a "Reported caveats" section in `q1_baseline.md` listing every
+  `ok` marginal row whose CI excludes its point and every flat-curve row. On this run **4 of 20**
+  marginal `ok` rows (unadjusted + adjusted) have a CI excluding the point; 3 of the 4 are the
+  flat-curve left-edge case (DL +0.50 s trunk_lean unadjusted and adjusted, OL +0.25 s elbow
+  adjusted); the fourth, DL +0.25 s `wrist_elev` adjusted, has enough −0.010723 with CI
+  [−0.645123, −0.185717] (476/500 ok) — a skewed bootstrap distribution whose point lies above the
+  interval, reported as computed. No code path was changed to "fix" a skewed interval.
+- **D32 — Phase 3 tests.** `TestPhase3` added to `tests/test_checks.py` (12 tests, style of
+  `TestPhase2`): rows schema + aggregation recomputed from `features.parquet`, derived definitions
+  and opponent join, thresholds semantics (status vocabulary, `enough` recomputed from
+  `q1_curves.parquet` within one grid step, profile CI contains the point, `no_saturation` has no
+  `enough`), degenerate/synthetic signals (1 row, one class, constant x, empty; synthetic hinge
+  recovers c = 0.30 within 0.05; purely decreasing → `not_applicable_direction`),
+  `fit_logistic`/`rcs_basis`/LRT, `recompute_rows("base")` reproduces the stored rows, the
+  robustness block (all 9 variants, n3d not-applicable notes, anchor d differs, 8 Hz differs,
+  hand centroid differs, jitter sigma/n_ok, drop-flag row counts), validation + definitions,
+  numbers/prior blocks + rounded floats, 04 determinism (`--no-stamp`, NaN-aware table compare),
+  Windows-safe source, notebook 04 structure. Old 43 tests kept.

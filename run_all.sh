@@ -15,3 +15,6 @@ export PYARROW_NUM_THREADS="${PYARROW_NUM_THREADS:-2}"
 
 # Phase 2: features
 "$PY" src/03_features.py
+
+# Phase 3: Q1 static contact baseline
+"$PY" src/04_q1_baseline.py

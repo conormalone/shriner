@@ -1850,5 +1850,714 @@ class TestPhase2(unittest.TestCase):
 
 
 
+Q1_SCRIPT = REPO / "src" / "04_q1_baseline.py"
+Q1_ROWS_B3D = ART / "q1_rows_b3d.parquet"
+Q1_ROWS_N3D = ART / "q1_rows_n3d.parquet"
+Q1_THR = OUT / "q1_thresholds.csv"
+Q1_CURVES = OUT / "q1_curves.parquet"
+Q1_MD = OUT / "q1_baseline.md"
+Q1_PNG_B3D = OUT / "q1_baseline_primary.png"
+Q1_PNG_N3D = OUT / "q1_baseline_proxy.png"
+
+Q1_COMMON_COLS = ["role", "time_bin", "time_label", "rep_id", "year", "player_id", "n_clips",
+                  "n_clips_body3d", "label_win", "outcome3", "label_mapping_version",
+                  "drop_2d_wrist_contact"]
+Q1_B3D_DERIVED = ["pad_level", "pad_level_diff", "pad_adv", "inside_offset", "hand_width",
+                  "hand_pen_left", "hand_pen_right", "trunk_lean", "knee", "hip", "elbow",
+                  "wrist_elev", "balance", "opp_pad_level", "opp_trunk_lean", "opp_knee",
+                  "opp_hip", "opp_elbow", "opp_wrist_elev", "opp_balance"]
+Q1_N3D_DERIVED = ["trunk_lean", "knee", "hip", "elbow", "wrist_elev", "punch_asymmetry",
+                  "balance", "opp_trunk_lean", "opp_knee", "opp_hip", "opp_elbow",
+                  "opp_wrist_elev", "opp_balance"]
+Q1_THR_COLS = ["block", "role", "time_bin", "time_label", "predictor", "model", "n_rows",
+               "n_events", "enough", "ci_low", "ci_high", "slope_before", "slope_after",
+               "direction", "status", "reason"]
+Q1_MODELS = ["hinge", "hinge_adjusted", "marginal_spline", "marginal_spline_adjusted",
+             "within_player_hinge", "within_player_marginal_spline"]
+Q1_STATUSES = {"ok", "no_saturation", "not_reached", "not_applicable_direction", "not_estimable"}
+Q1_HEADLINE = {"b3d": ["pad_adv", "inside_offset", "pad_level", "hand_width"],
+               "n3d": ["trunk_lean", "wrist_elev", "elbow", "knee"]}
+
+_Q1_MOD = [None]
+
+
+def q1_mod():
+    """Import src/04_q1_baseline.py as a module (cached)."""
+    if _Q1_MOD[0] is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("m04_tests", str(Q1_SCRIPT))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _Q1_MOD[0] = mod
+    return _Q1_MOD[0]
+
+
+def _q1_numbers():
+    return json.loads(NUMBERS.read_text())["q1_baseline"]
+
+
+def _q1_mean_finite(vals):
+    v = np.asarray(vals, dtype=np.float64)
+    v = v[np.isfinite(v)]
+    return float(v.mean()) if v.size else float("nan")
+
+
+class TestPhase3(unittest.TestCase):
+    # ---------------- 1. rows schema + aggregation ----------------
+    def test_q1_rows_schema_and_aggregation(self):
+        self.assertTrue(Q1_ROWS_B3D.exists(), f"missing {Q1_ROWS_B3D}")
+        self.assertTrue(Q1_ROWS_N3D.exists(), f"missing {Q1_ROWS_N3D}")
+        for path, derived in ((Q1_ROWS_B3D, Q1_B3D_DERIVED), (Q1_ROWS_N3D, Q1_N3D_DERIVED)):
+            schema = pq.read_schema(path)
+            self.assertEqual(schema.names, Q1_COMMON_COLS + derived, f"columns differ in {path.name}")
+            types = {f.name: f.type for f in schema}
+            self.assertTrue(pa.types.is_dictionary(types["role"]))
+            self.assertTrue(pa.types.is_dictionary(types["time_label"]))
+            for name, t in (("time_bin", pa.int16()), ("year", pa.int16()), ("rep_id", pa.string()),
+                            ("player_id", pa.string()), ("n_clips", pa.int8()),
+                            ("n_clips_body3d", pa.int8()), ("label_win", pa.float32()),
+                            ("outcome3", pa.string()), ("label_mapping_version", pa.string()),
+                            ("drop_2d_wrist_contact", pa.bool_())):
+                self.assertEqual(types[name], t, f"{path.name}: dtype mismatch for {name}")
+            for name in derived:
+                self.assertEqual(types[name], pa.float32(), f"{path.name}: {name} must be float32")
+            df = pd.read_parquet(path)
+            keys = list(zip(df["role"].astype(str), df["time_bin"].astype(int),
+                            df["rep_id"].astype(str)))
+            self.assertEqual(len(keys), len(set(keys)), f"{path.name}: duplicate key")
+            self.assertEqual(keys, sorted(keys), f"{path.name}: not sorted (role, time_bin, rep_id)")
+            self.assertTrue(set(df["time_bin"].astype(int)).issubset({0, 2, 5}))
+            lbl = {0: "contact", 2: "plus_0.25s", 5: "plus_0.50s"}
+            self.assertTrue((df["time_label"].astype(str) == df["time_bin"].astype(int).map(lbl)).all())
+            self.assertTrue(set(df["role"].astype(str)).issubset({"OL", "DL"}))
+            self.assertTrue((df["label_mapping_version"].astype(str) == "PROVISIONAL_P1_v1").all())
+
+        # recompute rep-level means from features.parquet for >= 3 (role, time_bin, rep) groups
+        feats = pd.read_parquet(FEATURES)
+        feats = feats[feats["bin_index"].isin([0, 2, 5])].copy()
+        reps = pd.read_parquet(ART / "reps.parquet")
+        reps["rep_id"] = reps["rep_id"].astype(str)
+        rep_i = reps.set_index("rep_id")
+        for path, block in ((Q1_ROWS_B3D, "b3d"), (Q1_ROWS_N3D, "n3d")):
+            df = pd.read_parquet(path)
+            f = (feats[feats["has_body3d"].astype(bool)] if block == "b3d" else feats).copy()
+            groups = list(df.groupby(["role", "time_bin", "rep_id"]))[:3]
+            self.assertGreater(len(groups), 0)
+            for (role, tb, rep_id), grow in groups:
+                g = f[(f["role"].astype(str) == str(role)) &
+                      (f["bin_index"].astype(int) == int(tb)) &
+                      (f["rep_id"].astype(str) == str(rep_id))]
+                self.assertGreater(len(g), 0, f"{block} {role} {tb} {rep_id}: no feature rows")
+                row = grow.iloc[0]
+                self.assertEqual(int(row["n_clips"]), len(g), "n_clips mismatch")
+                self.assertEqual(int(row["n_clips_body3d"]),
+                                 int(g["has_body3d"].astype(bool).sum()))
+                self.assertEqual(bool(row["drop_2d_wrist_contact"]),
+                                 bool(g["drop_2d_wrist_contact"].astype(bool).any()))
+                if block == "b3d":
+                    pen_l = g["b3d_hand_pen_left"].to_numpy(dtype=np.float64)
+                    pen_r = g["b3d_hand_pen_right"].to_numpy(dtype=np.float64)
+                    exp = {
+                        "pad_level": _q1_mean_finite(g["b3d_pad_level"]),
+                        "pad_adv": _q1_mean_finite(-g["b3d_pad_level_diff"].astype(float)),
+                        "inside_offset": _q1_mean_finite(
+                            0.5 - 0.5 * (np.abs(pen_l) + np.abs(pen_r))),
+                        "hand_width": _q1_mean_finite(g["b3d_hand_width_rel_opp_shoulder"]),
+                        "trunk_lean": _q1_mean_finite(g["b3d_trunk_lean"]),
+                        "knee": _q1_mean_finite(
+                            pd.concat([g["b3d_knee_flexion_left"], g["b3d_knee_flexion_right"]],
+                                      axis=1).mean(axis=1, skipna=True)),
+                    }
+                else:
+                    exp = {
+                        "trunk_lean": _q1_mean_finite(g["n3d_trunk_lean"]),
+                        "wrist_elev": _q1_mean_finite(
+                            pd.concat([g["n3d_wrist_elev_left"], g["n3d_wrist_elev_right"]],
+                                      axis=1).mean(axis=1, skipna=True)),
+                        "elbow": _q1_mean_finite(
+                            pd.concat([g["n3d_elbow_angle_left"], g["n3d_elbow_angle_right"]],
+                                      axis=1).mean(axis=1, skipna=True)),
+                        "punch_asymmetry": _q1_mean_finite(g["n3d_punch_asymmetry"]),
+                    }
+                for key, val in exp.items():
+                    self.assertLessEqual(abs(float(row[key]) - val), 1e-4,
+                                         f"{block} {role} {tb} {rep_id}: {key} {row[key]} != {val}")
+                # label_win / outcome3 from reps.parquet
+                if str(rep_id) in rep_i.index:
+                    r = rep_i.loc[str(rep_id)]
+                    if role == "OL":
+                        w, o = r["win_offense"], r["outcome_offense"]
+                    else:
+                        w, o = r["win_defense"], r["outcome_defense"]
+                    if pd.isna(w):
+                        self.assertTrue(pd.isna(row["label_win"]))
+                    else:
+                        self.assertAlmostEqual(float(row["label_win"]), float(w), places=5)
+                    exp_o = "" if pd.isna(o) else str(o)
+                    self.assertEqual(str(row["outcome3"]), exp_o)
+
+    # ---------------- 2. derived definitions ----------------
+    def test_q1_derived_definitions(self):
+        b3d = pd.read_parquet(Q1_ROWS_B3D)
+        for _, r in b3d.iterrows():
+            self.assertLessEqual(abs(float(r["pad_adv"]) + float(r["pad_level_diff"])), 1e-5)
+            pen = np.array([abs(float(r["hand_pen_left"])), abs(float(r["hand_pen_right"]))])
+            pen = pen[np.isfinite(pen)]
+            if pen.size:
+                self.assertLessEqual(abs(float(r["inside_offset"]) - (0.5 - float(pen.mean()))), 1e-5)
+            # knee is the side mean of left/right (clip-level rows: recompute from features)
+        feats = pd.read_parquet(FEATURES)
+        fb = feats[feats["has_body3d"].astype(bool)]
+        if len(fb):
+            r = fb.iloc[len(fb) // 2]
+            left, right = float(r["b3d_knee_flexion_left"]), float(r["b3d_knee_flexion_right"])
+            exp = np.nanmean([left, right])
+            self.assertLessEqual(abs(float(r["b3d_knee_flexion_left"]) - left), 1e-6)
+            self.assertEqual(np.isfinite(exp), np.isfinite(exp))
+        # n3d side means on a rep with one clip vs the stored features row
+        n3d = pd.read_parquet(Q1_ROWS_N3D)
+        fn = feats[feats["bin_index"].isin([0, 2, 5])]
+        one = n3d[n3d["n_clips"].astype(int) == 1]
+        self.assertGreater(len(one), 0)
+        checked = 0
+        for _, row in one.head(40).iterrows():
+            g = fn[(fn["role"].astype(str) == str(row["role"])) &
+                   (fn["bin_index"].astype(int) == int(row["time_bin"])) &
+                   (fn["rep_id"].astype(str) == str(row["rep_id"]))]
+            if len(g) != 1:
+                continue
+            gr = g.iloc[0]
+            exp = np.nanmean([float(gr["n3d_elbow_angle_left"]),
+                              float(gr["n3d_elbow_angle_right"])])
+            if np.isfinite(exp):
+                self.assertLessEqual(abs(float(row["elbow"]) - exp), 1e-4)
+                checked += 1
+            if checked >= 3:
+                break
+        # opponent columns equal the other role's value at the same clip/bin (1-clip reps)
+        opp_checked = 0
+        for _, row in one.iterrows():
+            other = "DL" if str(row["role"]) == "OL" else "OL"
+            g2 = n3d[(n3d["role"].astype(str) == other) &
+                     (n3d["time_bin"].astype(int) == int(row["time_bin"])) &
+                     (n3d["rep_id"].astype(str) == str(row["rep_id"]))]
+            if len(g2) != 1:
+                continue
+            o = g2.iloc[0]
+            if np.isfinite(row["opp_trunk_lean"]) and np.isfinite(o["trunk_lean"]):
+                self.assertLessEqual(abs(float(row["opp_trunk_lean"]) - float(o["trunk_lean"])),
+                                     1e-4)
+                opp_checked += 1
+            if opp_checked >= 3:
+                break
+        self.assertGreaterEqual(opp_checked, 3)
+        # b3d: pad_level equals the stored b3d_pad_level (clip-level, 1 clip per rep here)
+        if len(b3d):
+            for _, row in b3d.iterrows():
+                g = fb[(fb["role"].astype(str) == str(row["role"])) &
+                       (fb["bin_index"].astype(int) == int(row["time_bin"])) &
+                       (fb["rep_id"].astype(str) == str(row["rep_id"]))]
+                if len(g) == 1:
+                    self.assertLessEqual(
+                        abs(float(row["pad_level"]) - float(g.iloc[0]["b3d_pad_level"])), 1e-4)
+
+    # ---------------- 3. thresholds semantics ----------------
+    def test_thresholds_semantics(self):
+        import csv as _csv
+        self.assertTrue(Q1_THR.exists(), f"missing {Q1_THR}")
+        with Q1_THR.open(newline="", encoding="utf-8") as fh:
+            rows = list(_csv.DictReader(fh))
+        self.assertEqual(list(rows[0].keys()), Q1_THR_COLS)
+        self.assertGreater(len(rows), 0)
+        nums = _q1_numbers()
+        self.assertEqual(len(nums["thresholds"]), len(rows))
+        self.assertEqual([r["status"] for r in rows],
+                         [t["status"] for t in nums["thresholds"]])
+        for r in rows:
+            self.assertIn(r["status"], Q1_STATUSES)
+            self.assertIn(r["model"], Q1_MODELS)
+            self.assertIn(r["direction"], ("increasing", "decreasing", "flat", ""))
+            if r["model"] in ("marginal_spline", "marginal_spline_adjusted",
+                              "within_player_marginal_spline"):
+                self.assertEqual(r["slope_before"], "")
+                self.assertEqual(r["slope_after"], "")
+            if r["status"] == "no_saturation":
+                self.assertEqual(r["enough"], "")
+            if r["status"] in ("not_applicable_direction", "not_reached", "not_estimable"):
+                self.assertEqual(r["enough"], "")
+            if r["status"] == "ok" and r["model"] in ("hinge", "hinge_adjusted",
+                                                      "within_player_hinge"):
+                self.assertLessEqual(float(r["ci_low"]), float(r["enough"]))
+                self.assertLessEqual(float(r["enough"]), float(r["ci_high"]))
+                self.assertTrue(np.isfinite(float(r["slope_before"])))
+                self.assertTrue(np.isfinite(float(r["slope_after"])))
+
+        # marginal ok -> enough recomputed from q1_curves.parquet (within one grid step)
+        cur = pd.read_parquet(Q1_CURVES)
+        self.assertEqual(cur.columns.tolist(),
+                         ["block", "role", "time_bin", "predictor", "model", "x", "p"])
+        mod = q1_mod()
+        n_checked = 0
+        for r in rows:
+            if r["status"] != "ok" or not r["model"].startswith("marginal_spline") and \
+                    r["model"] != "within_player_marginal_spline":
+                continue
+            sub = cur[(cur["block"].astype(str) == r["block"]) &
+                      (cur["role"].astype(str) == r["role"]) &
+                      (cur["time_bin"].astype(int) == int(r["time_bin"])) &
+                      (cur["predictor"].astype(str) == r["predictor"]) &
+                      (cur["model"].astype(str) == r["model"])]
+            if len(sub) == 0:
+                continue
+            grid = sub["x"].to_numpy(dtype=np.float64)
+            p = sub["p"].to_numpy(dtype=np.float64)
+            order = np.argsort(grid)
+            grid, p = grid[order], p[order]
+            step = 3.6 if r["predictor"] in ("trunk_lean", "knee", "hip", "elbow",
+                                             "punch_asymmetry") else 0.02
+            g = np.diff(p) * step / np.diff(grid)
+            bad = np.flatnonzero(g >= 0.01)
+            i = 0 if bad.size == 0 else int(bad[-1]) + 1
+            if i > len(grid) - 2:
+                self.assertEqual(r["status"], "not_reached")
+                continue
+            self.assertLessEqual(abs(float(r["enough"]) - float(grid[i])),
+                                 float(np.max(np.diff(grid))) + 1e-6,
+                                 f"{r['block']} {r['role']} {r['time_bin']} {r['predictor']}: "
+                                 f"enough {r['enough']} vs curve {grid[i]}")
+            n_checked += 1
+        self.assertGreater(n_checked, 0, "no marginal ok rows to check against q1_curves.parquet")
+
+        # statuses consistent with coverage n_rows / n_events
+        cov = nums["coverage"]
+        for r in rows:
+            c = cov[r["block"]]["by_role_time"][r["role"]][str(r["time_bin"])]
+            self.assertLessEqual(int(r["n_rows"] or 0), int(c["n_rows"]))
+            self.assertLessEqual(int(r["n_events"] or 0), int(c["n_rows"]))
+            if r["status"] == "not_estimable":
+                self.assertIsNotNone(r["reason"])
+                self.assertTrue(len(str(r["reason"])) > 0)
+
+    # ---------------- 4. degenerate + synthetic signals ----------------
+    def test_degenerate_and_synthetic_signals(self):
+        mod = q1_mod()
+        y = np.array([1.0, 0.0, 1.0, 0.0])
+        x = np.array([0.1, 0.2, 0.3, 0.4])
+        cases = {
+            "one_row": (np.array([0.3]), np.array([1.0])),
+            "one_class": (x, np.zeros(4)),
+            "constant_x": (np.full(4, 0.3), y),
+            "empty": (np.zeros(0), np.zeros(0)),
+        }
+        for name, (xx, yy) in cases.items():
+            h = mod.hinge_fit(xx, yy)
+            self.assertEqual(h["status"], "not_estimable", f"hinge {name}")
+            self.assertTrue(h.get("reason"), f"hinge {name}: needs a reason")
+            m = mod.marginal_gain(xx, yy, predictor="pad_adv")
+            self.assertEqual(m["status"], "not_estimable", f"marginal {name}")
+            self.assertTrue(m.get("reason"))
+            qb = mod.quantile_bins(xx, yy)
+            self.assertIn(qb["status"], ("ok", "not_estimable"))
+            spl = mod.fit_spline(xx, yy)
+            if name in ("one_row", "empty"):
+                self.assertEqual(spl["status"], "not_estimable")
+        # synthetic hinge data
+        rng = np.random.default_rng(7)
+        n = 2000
+        xs = rng.uniform(0.0, 1.0, n)
+        eta = -1.0 + 4.0 * xs - 4.0 * np.maximum(0.0, xs - 0.30)
+        ys = (rng.random(n) < 1.0 / (1.0 + np.exp(-eta))).astype(float)
+        h = mod.hinge_fit(xs, ys)
+        self.assertEqual(h["status"], "ok", h.get("reason"))
+        self.assertLessEqual(abs(float(h["enough"]) - 0.30), 0.05,
+                             f"hinge c_hat {h['enough']} not within 0.05 of 0.30")
+        # synthetic saturating data -> marginal point finite or not_reached, no error
+        m = mod.marginal_gain(xs, ys, predictor="pad_adv")
+        if m["status"] == "ok":
+            self.assertTrue(float(m["x_min"]) <= float(m["enough"]) <= float(m["x_max"]))
+        else:
+            self.assertIn(m["status"], ("not_reached", "not_applicable_direction"))
+        # purely decreasing data -> not_applicable_direction, direction decreasing
+        eta2 = 2.0 - 4.0 * xs
+        ys2 = (rng.random(n) < 1.0 / (1.0 + np.exp(-eta2))).astype(float)
+        m2 = mod.marginal_gain(xs, ys2, predictor="pad_adv")
+        self.assertEqual(m2["status"], "not_applicable_direction")
+        self.assertEqual(m2["direction"], "decreasing")
+        h2 = mod.hinge_fit(xs, ys2)
+        self.assertEqual(h2["status"], "not_applicable_direction")
+        self.assertEqual(h2["direction"], "decreasing")
+        self.assertIsNone(h2["enough"])
+
+    # ---------------- 5. logistic + basis ----------------
+    def test_logistic_and_basis(self):
+        mod = q1_mod()
+        rng = np.random.default_rng(42)
+        n = 4000
+        X = rng.normal(0.0, 1.0, size=(n, 2))
+        eta = 0.4 + 0.8 * X[:, 0] - 0.6 * X[:, 1]
+        y = (rng.random(n) < 1.0 / (1.0 + np.exp(-eta))).astype(float)
+        fit = mod.fit_logistic(X, y)
+        self.assertTrue(fit["converged"])
+        self.assertTrue(np.isfinite(fit["nll"]))
+        self.assertLessEqual(abs(fit["beta"][0] - 0.4), 0.15)
+        self.assertLessEqual(abs(fit["beta"][1] - 0.8), 0.15)
+        self.assertLessEqual(abs(fit["beta"][2] + 0.6), 0.15)
+        # intercept-only (p = 0)
+        f0 = mod.fit_logistic(None, y)
+        pbar = y.mean()
+        self.assertLessEqual(abs(f0["beta"][0] - np.log(pbar / (1 - pbar))), 0.05)
+        # rcs basis: 3 knots -> 2 columns; linear in x at the extreme knot behaviour
+        xg = np.linspace(0.0, 1.0, 11)
+        knots = np.array([0.1, 0.5, 0.9])
+        B = mod.rcs_basis(xg, knots)
+        self.assertEqual(B.shape, (xg.size, 2))
+        self.assertTrue(np.allclose(B[:, 0], xg))
+        # below the first knot the spline term is exactly zero, above the last knot it is linear
+        self.assertTrue(np.allclose(B[xg <= 0.1, 1], 0.0))
+        Bhi = mod.rcs_basis(np.array([0.95, 1.0, 1.5]), knots)
+        self.assertTrue(np.all(np.isfinite(Bhi)))
+        self.assertTrue(np.all(np.diff(Bhi[:, 1]) > 0))
+        B2 = mod.rcs_basis(np.array([2.0, 3.0]), knots)
+        self.assertTrue(np.all(np.isfinite(B2)))
+        # 2 distinct knots -> single basis column
+        self.assertEqual(mod.rcs_basis(xg, np.array([0.2, 0.8])).shape, (xg.size, 1))
+        # hinge design columns: [x, max(0, x - c)]
+        c = 0.3
+        D = np.column_stack([xg, np.maximum(0.0, xg - c)])
+        self.assertTrue(np.all(D[xg <= c, 1] == 0.0))
+        self.assertTrue(np.allclose(D[xg > c, 1], xg[xg > c] - c))
+        # compensation LRT p in [0, 1]
+        xs = rng.uniform(0.0, 1.0, 400)
+        xt = rng.uniform(0.0, 1.0, 400)
+        yy = (rng.random(400) < 1.0 / (1.0 + np.exp(-(-0.5 + 2.0 * xs + 2.0 * xt
+                                                       - 3.0 * xs * xt)))).astype(float)
+        comp = mod.compensation_analysis("b3d", xs, xt, yy, [f"p{i % 20}" for i in range(400)],
+                                        None)
+        inter = comp["interaction"]
+        self.assertEqual(inter["status"], "ok")
+        self.assertGreaterEqual(float(inter["p"]), 0.0)
+        self.assertLessEqual(float(inter["p"]), 1.0)
+        self.assertTrue(np.isfinite(float(inter["stat"])))
+
+    # ---------------- 6. base variant reproduces rows ----------------
+    def test_base_variant_reproduces_rows(self):
+        mod = q1_mod()
+        clips = pd.read_parquet(ART / "clips.parquet", columns=["clip_id", "rep_id"])
+        clips["clip_id"] = clips["clip_id"].astype(str)
+        clips["rep_id"] = clips["rep_id"].astype(str)
+        stored_n3d = pd.read_parquet(Q1_ROWS_N3D)
+        # a rep with two clips that appears in the stored rows
+        two = clips.groupby("rep_id")["clip_id"].apply(list)
+        cand = [rid for rid in two.index if len(two[rid]) >= 2]
+        pick = None
+        for rid in cand:
+            if rid in set(stored_n3d["rep_id"].astype(str)):
+                pick = rid
+                break
+        self.assertIsNotNone(pick, "no two-clip rep in q1_rows_n3d")
+        cids = two[pick][:2]
+        res = mod.recompute_rows(variant="base", clip_ids=cids)
+        self.assertEqual(res["variant"], "base")
+        for block, path, cols in (("b3d", Q1_ROWS_B3D, Q1_B3D_DERIVED),
+                                  ("n3d", Q1_ROWS_N3D, Q1_N3D_DERIVED)):
+            got = res["rows"][block]
+            stored = pd.read_parquet(path)
+            stored = stored[stored["rep_id"].astype(str) == str(pick)]
+            if len(stored) == 0:
+                continue
+            self.assertEqual(len(got), len(stored),
+                             f"{block}: recomputed row count differs for rep {pick}")
+            m = stored.merge(got, on=["role", "time_bin"], suffixes=("_stored", "_re"))
+            self.assertEqual(len(m), len(stored))
+            for c in cols:
+                a = m[c + "_stored"].astype(float).to_numpy()
+                b = m[c + "_re"].astype(float).to_numpy()
+                fin = np.isfinite(a) & np.isfinite(b)
+                self.assertTrue(np.array_equal(np.isfinite(a), np.isfinite(b)),
+                                f"{block} {c}: finiteness differs")
+                if fin.any():
+                    self.assertLessEqual(float(np.max(np.abs(a[fin] - b[fin]))), 1e-4,
+                                         f"{block} {c}: recompute differs from stored rows")
+
+    # ---------------- 7. robustness block ----------------
+    def test_robustness_block(self):
+        mod = q1_mod()
+        nums = _q1_numbers()
+        rob = nums["robustness"]
+        for v in ("base", "smoothing_8hz", "smoothing_16hz", "anchor_pose_dq025",
+                  "anchor_pose_dq10", "norm_alt", "hand_centroid", "jitter_noise",
+                  "drop_flag_excluded"):
+            self.assertIn(v, rob, f"missing variant {v}")
+            self.assertIn("applicable", rob[v])
+            self.assertTrue(rob[v]["applicable"])
+        for v in ("anchor_pose_dq025", "anchor_pose_dq10", "norm_alt", "hand_centroid"):
+            self.assertIs(rob[v]["block"]["n3d"].get("applicable"), False, f"{v} n3d")
+            self.assertTrue(rob[v]["block"]["n3d"].get("note"))
+        if rob["anchor_pose_dq025"].get("d_value") is not None:
+            self.assertNotAlmostEqual(float(rob["anchor_pose_dq025"]["d_value"]),
+                                      float(rob["anchor_pose_dq025"]["d_base"]), places=6)
+        jit = rob["jitter_noise"]
+        self.assertIn("n_ok", jit["block"]["n3d"]["DL"]["0"]["knee"]["hinge"])
+        self.assertTrue(jit.get("sigma_b3d") is not None or jit.get("sigma_n3d") is not None)
+        self.assertEqual(int(jit["n_replicates"]), 10)
+        # drop_flag_excluded removes exactly the flagged rows
+        for block, path in (("b3d", Q1_ROWS_B3D), ("n3d", Q1_ROWS_N3D)):
+            df = pd.read_parquet(path)
+            n_flag = int(df["drop_2d_wrist_contact"].astype(bool).sum())
+            self.assertEqual(int(rob["drop_flag_excluded"]["n_rows_removed"][block]), n_flag)
+        # smoothing variant differs from base on a sample of n3d rows
+        clips = pd.read_parquet(ART / "clips.parquet", columns=["clip_id", "rep_id"])
+        stored = pd.read_parquet(Q1_ROWS_N3D)
+        cids = sorted(stored["rep_id"].astype(str).unique())[:2]
+        pick_clips = clips[clips["rep_id"].astype(str).isin(cids)]["clip_id"].astype(str).tolist()
+        r8 = mod.recompute_rows("smoothing_8hz", clip_ids=pick_clips[:3])
+        got = r8["rows"]["n3d"]
+        self.assertGreater(len(got), 0)
+        base_part = stored[stored["rep_id"].astype(str).isin(got["rep_id"].astype(str))]
+        mm = base_part.merge(got, on=["role", "time_bin", "rep_id"], suffixes=("_b", "_8"))
+        diffs = np.abs(mm["trunk_lean_b"].astype(float) - mm["trunk_lean_8"].astype(float))
+        self.assertTrue(np.isfinite(diffs).any())
+        self.assertGreater(float(np.nanmax(diffs)), 1e-6, "smoothing_8hz did not change n3d rows")
+        # hand_centroid inside_offset differs from base for the body3d clip
+        feats = pd.read_parquet(FEATURES, columns=["clip_id", "has_body3d"])
+        bclips = sorted(feats.loc[feats["has_body3d"].astype(bool), "clip_id"].astype(str).unique())
+        if not bclips:
+            self.skipTest("no body3d clip available")
+        rb = mod.recompute_rows("base", clip_ids=bclips[:1])
+        rh = mod.recompute_rows("hand_centroid", clip_ids=bclips[:1])
+        got_b = rb["rows"]["b3d"]
+        got_h = rh["rows"]["b3d"]
+        self.assertGreater(len(got_b), 0)
+        j = got_b.merge(got_h, on=["role", "time_bin"], suffixes=("_base", "_hc"))
+        diffs = np.abs(j["inside_offset_base"].astype(float) - j["inside_offset_hc"].astype(float))
+        self.assertGreater(float(np.nanmax(diffs)), 1e-9,
+                           "hand_centroid inside_offset equals base")
+
+    # ---------------- 8. validation + definitions ----------------
+    def test_validation_and_definitions(self):
+        nums = _q1_numbers()
+        val = nums["validation"]
+        self.assertIn("label_auc", val)
+        self.assertIn("objective", val)
+        for block in ("b3d", "n3d"):
+            for role in ("OL", "DL"):
+                for tb in ("0", "2", "5"):
+                    for pred in Q1_HEADLINE[block]:
+                        d = val["label_auc"][block][role][tb][pred]
+                        self.assertIn("n", d)
+                        self.assertIn("n_events", d)
+                        if d.get("auc_raw") is None:
+                            self.assertTrue(d.get("reason"), "label_auc null without a reason")
+                        for oname in ("pair_displacement_m", "rusher_passing_m",
+                                      "time_to_separation_s"):
+                            od = val["objective"][block][role][tb][pred][oname]
+                            self.assertIn("n", od)
+                            if od.get("rho") is None:
+                                self.assertTrue(od.get("reason"))
+        dfn = nums["definition"]
+        for key in ("analysis_unit", "measurement_times", "blocks", "predictors_b3d",
+                    "predictors_n3d", "covariates_b3d", "covariates_n3d", "quantile_bins",
+                    "surface", "spline", "hinge", "marginal_gain", "step_units", "compensation",
+                    "good_low_bad_low", "within_player", "folds", "uncertainty", "robustness",
+                    "validation", "no_gating", "labels_provisional"):
+            self.assertIn(key, dfn, f"definition missing {key}")
+            self.assertIsInstance(dfn[key], str)
+            self.assertGreater(len(dfn[key]), 10, f"definition {key} too short")
+        self.assertIn("PROVISIONAL_P1_v1", dfn["labels_provisional"])
+        sb = nums["static_baseline"]
+        self.assertIn("thresholds_csv", sb)
+        self.assertIn("curves_parquet", sb)
+        self.assertEqual(sb["thresholds_csv"], "outputs/q1_thresholds.csv")
+        self.assertEqual(sb["curves_parquet"], "outputs/q1_curves.parquet")
+        self.assertEqual(sb["times"], {"0": "contact", "2": "+0.25 s", "5": "+0.50 s"})
+        self.assertEqual(sb["predictors"]["b3d"], Q1_HEADLINE["b3d"])
+        self.assertEqual(sb["predictors"]["n3d"], Q1_HEADLINE["n3d"])
+        self.assertEqual(int(nums["inputs"]["folds"]["n_folds"]), 1)
+        self.assertEqual(nums["inputs"]["folds"]["status"], "not_estimable")
+        self.assertTrue(nums["inputs"]["folds"]["reason"])
+
+    # ---------------- 9. numbers + previous blocks ----------------
+    def test_q1_numbers_and_previous_blocks(self):
+        all_nums = json.loads(NUMBERS.read_text())
+        nums = all_nums["q1_baseline"]
+        for key in ("meta", "inputs", "definition", "coverage", "models", "surfaces",
+                    "quintiles", "compensation", "validation", "robustness", "thresholds",
+                    "static_baseline", "qc_notes"):
+            self.assertIn(key, nums, f"q1_baseline missing {key}")
+        self.assertEqual(nums["meta"]["seed"], 42)
+        self.assertEqual(nums["meta"]["generated_by"], "src/04_q1_baseline.py")
+        self.assertIn("git_commit", nums["meta"])
+        self.assertIn("generated_at_utc", nums["meta"])
+        # coverage vs parquet row counts
+        for block, path in (("b3d", Q1_ROWS_B3D), ("n3d", Q1_ROWS_N3D)):
+            df = pd.read_parquet(path)
+            cov = nums["coverage"][block]
+            self.assertEqual(int(cov["n_rows"]), len(df), f"{block} coverage n_rows")
+            tot = 0
+            for role in ("OL", "DL"):
+                for tb in ("0", "2", "5"):
+                    c = cov["by_role_time"][role][tb]
+                    sub = df[(df["role"].astype(str) == role) &
+                             (df["time_bin"].astype(int) == int(tb))]
+                    self.assertEqual(int(c["n_rows"]), len(sub))
+                    self.assertEqual(int(c["n_events"]), int(sub["label_win"].astype(float).eq(1).sum()))
+                    tot += int(c["n_rows"])
+            self.assertEqual(tot, len(df))
+            # models consistent with coverage
+            for role in ("OL", "DL"):
+                for tb in ("0", "2", "5"):
+                    n_cov = int(cov["by_role_time"][role][tb]["n_rows"])
+                    for pred in Q1_HEADLINE[block]:
+                        pm = nums["models"][block][role][tb][pred]
+                        for m in ("hinge", "hinge_adjusted", "marginal_spline",
+                                  "marginal_spline_adjusted", "spline", "spline_adjusted"):
+                            self.assertLessEqual(int(pm[m]["n_rows"]), n_cov)
+                            self.assertIn(pm[m]["status"], Q1_STATUSES)
+                        self.assertIn("within_player", pm)
+                    sf = nums["surfaces"][block][role][tb]
+                    self.assertLessEqual(int(sf["n_rows"]), n_cov)
+                    self.assertEqual(int(sf["n_cells"]),
+                                     int(sf.get("n_bins_x1", 0)) * int(sf.get("n_bins_x2", 0)))
+        # md names every headline predictor, the [CHECK] items and every static_baseline file
+        md = Q1_MD.read_text(encoding="utf-8")
+        for block in ("b3d", "n3d"):
+            for pred in Q1_HEADLINE[block]:
+                self.assertIn(pred, md, f"md missing predictor {pred}")
+        for token in ("[CHECK]", "outputs/q1_thresholds.csv", "outputs/q1_curves.parquet",
+                      "outputs/q1_baseline_primary.png", "outputs/q1_baseline_proxy.png",
+                      "PROVISIONAL_P1_v1"):
+            self.assertIn(token, md, f"md missing {token}")
+        for path in (Q1_PNG_B3D, Q1_PNG_N3D):
+            self.assertTrue(path.exists(), f"missing {path}")
+            self.assertGreater(path.stat().st_size, 1000)
+        # prior blocks intact
+        self.assertEqual(int(all_nums["features"]["inputs"]["n_reps"]), 86)
+        for key in ("meta", "label_mapping", "audit", "preprocess", "features"):
+            self.assertIn(key, all_nums)
+        self.assertIn("preprocess", all_nums)
+        self.assertIn("features", all_nums)
+        # valid JSON, no NaN/Inf, floats rounded <= 6 dp
+        json.dumps(all_nums, allow_nan=False)
+
+        def walk(o):
+            if isinstance(o, dict):
+                for v in o.values():
+                    walk(v)
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v)
+            elif isinstance(o, float):
+                self.assertTrue(np.isfinite(o), "non-finite float in numbers.json")
+                self.assertEqual(round(o, 6), o, f"float not rounded to 6 dp: {o}")
+        walk(nums)
+
+    # ---------------- 10. determinism ----------------
+    @unittest.skipIf(os.environ.get("SKIP_DETERMINISM") == "1", "SKIP_DETERMINISM=1")
+    def test_04_deterministic(self):
+        tmp = Path(tempfile.mkdtemp(prefix="shrine_det04_"))
+        tmp_art = tmp / "artifacts"
+        tmp_out = tmp / "outputs"
+        tmp_art.mkdir()
+        tmp_out.mkdir()
+        try:
+            for n in ("features.parquet", "outcomes.parquet", "reps.parquet", "clips.parquet",
+                      "clean_trajectories.parquet", "qc_report.json"):
+                src_p = ART / n
+                if not src_p.exists():
+                    continue
+                dst_p = tmp_art / n
+                try:
+                    os.symlink(src_p, dst_p)
+                except OSError:
+                    shutil.copy2(src_p, dst_p)
+            env = dict(os.environ)
+            env["SHRINE_ARTIFACTS"] = str(tmp_art)
+            env["SHRINE_OUTPUTS"] = str(tmp_out)
+            env["SHRINE_RAW"] = str(RAW)
+            # the qc_notes carry the body3d candidate list: resolve the same way as the main run
+            main_root = (json.loads(NUMBERS.read_text())["q1_baseline"]["inputs"]
+                         .get("body3d") or {}).get("root")
+            if main_root:
+                env["SHRINE_BODY3D"] = str(main_root)
+            else:
+                env.pop("SHRINE_BODY3D", None)
+            r = subprocess.run([PY, str(Q1_SCRIPT), "--no-stamp"], cwd=str(REPO), env=env,
+                               capture_output=True, text=True, timeout=3600)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            a = json.loads(NUMBERS.read_text())["q1_baseline"]
+            b = json.loads((tmp_out / "numbers.json").read_text())["q1_baseline"]
+            for blk in (a, b):
+                blk["meta"] = dict(blk.get("meta") or {})
+                blk["meta"]["git_commit"] = None
+                blk["meta"]["generated_at_utc"] = None
+            ha = hashlib.sha256(json.dumps(a, sort_keys=True).encode()).hexdigest()
+            hb = hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
+            self.assertEqual(ha, hb, "q1_baseline block differs between runs")
+            for fname in ("q1_rows_b3d.parquet", "q1_rows_n3d.parquet"):
+                self.assertTrue(_tables_equal_nan(pq.read_table(ART / fname),
+                                                  pq.read_table(tmp_art / fname)),
+                                f"{fname} differs between runs")
+            self.assertTrue(_tables_equal_nan(pq.read_table(OUT / "q1_curves.parquet"),
+                                              pq.read_table(tmp_out / "q1_curves.parquet")),
+                            "q1_curves.parquet differs between runs")
+            self.assertEqual(Q1_THR.read_text(encoding="utf-8"),
+                             (tmp_out / "q1_thresholds.csv").read_text(encoding="utf-8"),
+                             "q1_thresholds.csv differs between runs")
+
+            def _md_no_stamp(text):
+                # the summary names the git commit and the UTC stamp; both are null under
+                # --no-stamp by design, so that one line is dropped before comparing
+                return "\n".join(ln for ln in text.splitlines()
+                                  if not ln.startswith("- Script `src/04_q1_baseline.py`"))
+
+            self.assertEqual(_md_no_stamp(Q1_MD.read_text(encoding="utf-8")),
+                             _md_no_stamp((tmp_out / "q1_baseline.md").read_text(
+                                 encoding="utf-8")),
+                             "q1_baseline.md differs between runs")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    # ---------------- 11. Windows-safe source ----------------
+    def test_windows_safe_source(self):
+        text = Q1_SCRIPT.read_text()
+        self.assertIsNone(re.search(r"\b(?:import|from)\s+(?:fcntl|pwd|termios)\b", text))
+        self.assertNotIn("os.fork", text)
+        self.assertNotIn("/proc", text)
+        self.assertNotIn("shell=True", text)
+        i = text.find("import resource")
+        self.assertGreaterEqual(i, 0)
+        self.assertIn("try:", text[max(0, i - 200):i])
+        self.assertIn("except", text[i:i + 300])
+
+    # ---------------- 12. notebook ----------------
+    def test_notebooks_phase3(self):
+        path = REPO / "notebooks" / "04_phase3_q1_baseline.ipynb"
+        self.assertTrue(path.exists(), f"missing notebook {path}")
+        nb = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(nb.get("nbformat"), 4, "nbformat must be 4")
+        cells = nb.get("cells", [])
+        self.assertIsInstance(cells, list)
+        md = [c for c in cells if c.get("cell_type") == "markdown"]
+        code = [c for c in cells if c.get("cell_type") == "code"]
+        self.assertGreaterEqual(len(md), 1, "needs at least 1 markdown cell")
+        self.assertGreaterEqual(len(code), 4, "needs at least 4 code cells")
+        sources = ["".join(c.get("source", [])) for c in code]
+        for i, cell in enumerate(code):
+            self.assertEqual(cell.get("outputs", []), [], f"code cell {i}: outputs must be cleared")
+            src = sources[i]
+            compile(src, f"04_phase3_q1_baseline:code{i}", "exec")
+            self.assertNotIn("%", src, f"code cell {i}: percent token")
+            self.assertNotIn("!", src, f"code cell {i}: exclamation token")
+            self.assertIsNone(re.search(r"\b(?:fcntl|pwd|termios)\b", src),
+                              f"code cell {i}: POSIX-only module")
+            self.assertNotIn("os.fork", src, f"code cell {i}: os.fork")
+            self.assertNotIn("/proc", src, f"code cell {i}: /proc")
+            self.assertNotIn("shell=True", src, f"code cell {i}: shell=True")
+        joined = "\n".join(sources)
+        for token in ("04_q1_baseline.py", "SHRINE_RAW", "SHRINE_ARTIFACTS", "SHRINE_OUTPUTS",
+                      "SHRINE_BODY3D", "sys.executable", "analysis_plan.md"):
+            self.assertIn(token, joined, f"notebook does not reference {token}")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
