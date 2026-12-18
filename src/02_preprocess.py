@@ -994,7 +994,7 @@ def main():
          f"2d median retention >= {FLOOR_2D}, 3d >= {FLOOR_3D}); "
          f"n_series_skipped_short 2d={skip_counter['2d'][0]}, 3d={skip_counter['3d'][0]} coordinate "
          "series (x,y for 2d; x,y,z for 3d) with < 16 finite frames out of "
-         f"2d {2*143*2*23} + {3*143*2*26} possible coordinate series; lookahead {la_s:.4f} s "
+         f"2d {2*len(clips)*2*len(kp2d)} + {3*len(clips)*2*len(kp3d)} possible coordinate series; lookahead {la_s:.4f} s "
          f"(half-width {la_frames} frames at fps {fps_ref:.4f}; {fps_n_unique} distinct fps in clips), "
          f"early_window_margin_s {margin_s:.4f} s = 0.4 - lookahead. The step-5 early window ends at "
          "contact + 0.4 s for this reason."),

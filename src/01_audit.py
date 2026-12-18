@@ -1454,6 +1454,11 @@ def audit_pose2d_full(clips, keypoints, maps):
     set_code_map = {"A": 0, "B": 1}
     periods = sorted(clips.period.astype(str).unique())
     per_code_map = {p: i for i, p in enumerate(periods)}
+    # group index = role-major, then set, then period-minor (so 3 periods -> gi 0..11)
+    n_roles = 2
+    n_sets = len(set_code_map)
+    n_periods = len(periods)
+    n_groups = n_roles * n_sets * n_periods
     clip_set = {c: set_code_map[str(s)] for c, s in clips_idx["set"].items()}
     clip_per = {c: per_code_map[str(p)] for c, p in clips_idx["period"].items()}
     clip_contact = clips_idx["contact_frame"].astype(float).to_dict()
@@ -1466,8 +1471,8 @@ def audit_pose2d_full(clips, keypoints, maps):
     kp_nanx = np.zeros(n_kp); kp_nany = np.zeros(n_kp); kp_nanxy = np.zeros(n_kp); kp_confnan = np.zeros(n_kp)
     kp_lt05 = np.zeros(n_kp); kp_lt065 = np.zeros(n_kp)
     kp_usable05 = np.zeros(n_kp); kp_usable065 = np.zeros(n_kp)
-    grp_n = np.zeros(12)
-    grp = {k: np.zeros((12, n_kp)) for k in ("nanx", "nany", "nanxy", "confnan", "lt05", "lt065", "usable05", "usable065")}
+    grp_n = np.zeros(n_groups)
+    grp = {k: np.zeros((n_groups, n_kp)) for k in ("nanx", "nany", "nanxy", "confnan", "lt05", "lt065", "usable05", "usable065")}
     # window accumulators keyed (win, role, set) -> metrics arrays over all keypoints
     win_metrics = {}
     for wname in ("contact", "before", "pm025"):
@@ -1523,7 +1528,7 @@ def audit_pose2d_full(clips, keypoints, maps):
         roles = np.array([0 if str(p) == "offense" else 1 for p in pl_fr], dtype=np.int32)
         frame_sets.append(sets.astype(np.uint8))
         frame_roles.append(roles.astype(np.uint8))
-        g = roles * 6 + sets * 3 + pers
+        g = roles * (n_sets * n_periods) + sets * n_periods + pers
         for gi in np.unique(g):
             m = g == gi
             grp_n[gi] += int(m.sum())
@@ -1587,13 +1592,13 @@ def audit_pose2d_full(clips, keypoints, maps):
 
     # ---- missingness records by role, set, period, keypoint ----
     recs = []
-    for gi in range(12):
+    for gi in range(n_groups):
         if grp_n[gi] == 0:
             continue
-        role_c = gi // 6
-        rem = gi % 6
-        set_c = rem // 3
-        per_c = rem % 3
+        role_c = gi // (n_sets * n_periods)
+        rem = gi % (n_sets * n_periods)
+        set_c = rem // n_periods
+        per_c = rem % n_periods
         role = "OL" if role_c == 0 else "DL"
         s = "A" if set_c == 0 else "B"
         period = periods[per_c]
@@ -2110,8 +2115,8 @@ def build_report(audit, meta):
         f"(before pose_first {ct['contact_inside_pose_range']['n_before_pose_first']}, after pose_last {ct['contact_inside_pose_range']['n_after_pose_last']})."
     )
     L.append(
-        f"- `rep_start_frame` available {ct['rep_start_availability']['n_available']}/143; `rep_end_frame` available "
-        f"{ct['rep_end_availability']['n_available']}/143. Snap column present: {ct['snap_column']['has_snap_column']}."
+        f"- `rep_start_frame` available {ct['rep_start_availability']['n_available']}/{inv['n_clips']}; `rep_end_frame` available "
+        f"{ct['rep_end_availability']['n_available']}/{inv['n_clips']}. Snap column present: {ct['snap_column']['has_snap_column']}."
     )
     L.append("")
 
@@ -2261,7 +2266,7 @@ def build_report(audit, meta):
         f"- Reps with both roles binary defined: {lb['n_reps_both_binary_defined']}; combo table {lb['outcome_combo_table']}."
     )
     L.append(
-        f"- grades.csv overlap with the day: {lb['grades']['rows_matching_day_reps']}/86 — usable: {lb['grades']['usable_for_day']} (D8)."
+        f"- grades.csv overlap with the day: {lb['grades']['rows_matching_day_reps']}/{inv['n_reps']} — usable: {lb['grades']['usable_for_day']} (D8)."
     )
     L.append("")
 
@@ -2314,8 +2319,8 @@ def build_report(audit, meta):
         f"feasible but is not fitted yet [CHECK]."
     )
     L.append(
-        f"- **Labels.** Funnel OL: {lb['funnel']['OL']['binary_defined']}/86 binary defined; DL: {lb['funnel']['DL']['binary_defined']}/86; "
-        f"both: {lb['n_reps_both_binary_defined']}/86. grades.csv is unusable on this release (0 overlap)."
+        f"- **Labels.** Funnel OL: {lb['funnel']['OL']['binary_defined']}/{inv['n_reps']} binary defined; DL: {lb['funnel']['DL']['binary_defined']}/{inv['n_reps']}; "
+        f"both: {lb['n_reps_both_binary_defined']}/{inv['n_reps']}. grades.csv is unusable on this release (0 overlap)."
     )
     L.append(
         f"- **Bone lengths / jitter.** 2D per-series median CV (upper arm/forearm) and jitter are reported above; "
@@ -2388,9 +2393,9 @@ def build_qc_notes(audit):
         f"3D bone lengths are near-constant (max median CV {bl['3d']['cv_near_zero_check']['max_cv_median']:.4f}): {bl['3d']['cv_near_zero_check']['interpretation']}."
     )
     notes.append(
-        f"Labels: charting outcome covers {lb['reps_covered_by_charting']}/86 reps ({lb['charting_rows_day']} rows, includes blanks); "
-        f"binary defined OL {lb['funnel']['OL']['binary_defined']}/86, DL {lb['funnel']['DL']['binary_defined']}/86; "
-        f"both {lb['n_reps_both_binary_defined']}/86. grades.csv has {lb['grades']['rows_matching_day_reps']}/86 overlap with the day and cannot be used (D8)."
+        f"Labels: charting outcome covers {lb['reps_covered_by_charting']}/{inv['n_reps']} reps ({lb['charting_rows_day']} rows, includes blanks); "
+        f"binary defined OL {lb['funnel']['OL']['binary_defined']}/{inv['n_reps']}, DL {lb['funnel']['DL']['binary_defined']}/{inv['n_reps']}; "
+        f"both {lb['n_reps_both_binary_defined']}/{inv['n_reps']}. grades.csv has {lb['grades']['rows_matching_day_reps']}/{inv['n_reps']} overlap with the day and cannot be used (D8)."
     )
     notes.append(
         f"Labels are rep-level: one charting row per rep+player; both camera clips of a rep inherit the same label; no per-camera label exists."

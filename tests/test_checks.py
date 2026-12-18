@@ -2746,5 +2746,143 @@ print("RESULT " + json.dumps({
                 self.assertNotIn("%", joined, f"{path.name}: magic '%' token")
 
 
+class TestAuditPose2dFullPeriods(unittest.TestCase):
+    """`audit_pose2d_full` must size its role x set x period groups from the data."""
+
+    AUDIT = REPO / "src" / "01_audit.py"
+    KP_NAMES = ["left_shoulder", "left_hand_root", "right_hand_root"]
+    N_FRAMES_PER_CLIP_PLAYER = 2
+
+    @classmethod
+    def _make_fixture(cls, tdir, n_periods):
+        periods = [f"2026-01-25_p{i}" for i in range(n_periods)]
+        clip_rows = []
+        for p in periods:
+            for s in ("A", "B"):
+                clip_rows.append({
+                    "clip_id": f"{p}_{s}",
+                    "rep_id": f"rep_{p}_{s}",
+                    "period": p,
+                    "set": s,
+                    "contact_frame": np.nan,
+                    "pose_first_frame": 0,
+                    "fps": 30.0,
+                    "n_players": 2,
+                })
+        clips = pd.DataFrame(clip_rows)
+        clips.to_parquet(tdir / "clips.parquet", index=False)
+
+        keypoints = pd.DataFrame({"name": cls.KP_NAMES})
+        keypoints.to_parquet(tdir / "keypoints.parquet", index=False)
+
+        pose_rows = []
+        for _, c in clips.iterrows():
+            for player in ("offense", "defense"):
+                for f in range(cls.N_FRAMES_PER_CLIP_PLAYER):
+                    for j, kp in enumerate(cls.KP_NAMES):
+                        pose_rows.append({
+                            "clip_id": c["clip_id"], "rep_id": c["rep_id"],
+                            "player": player, "frame_idx": f, "keypoint": kp,
+                            "x": 1.0 + j, "y": 2.0 + j, "conf": 0.9,
+                        })
+        pose = pd.DataFrame(pose_rows)
+        pose["x"] = pose["x"].astype(np.float32)
+        pose["y"] = pose["y"].astype(np.float32)
+        pose["conf"] = pose["conf"].astype(np.float32)
+        pose["frame_idx"] = pose["frame_idx"].astype(np.int64)
+        pose.to_parquet(tdir / "pose2d_full.parquet", index=False)
+        return periods
+
+    @staticmethod
+    def _load_with_art(tdir):
+        import runpy
+        old_art = os.environ.get("SHRINE_ARTIFACTS")
+        old_raw = os.environ.get("SHRINE_RAW")
+        os.environ["SHRINE_ARTIFACTS"] = str(tdir)
+        os.environ["SHRINE_RAW"] = str(tdir)
+        try:
+            return runpy.run_path(str(TestAuditPose2dFullPeriods.AUDIT), run_name="not_main")
+        finally:
+            if old_art is None:
+                os.environ.pop("SHRINE_ARTIFACTS", None)
+            else:
+                os.environ["SHRINE_ARTIFACTS"] = old_art
+            if old_raw is None:
+                os.environ.pop("SHRINE_RAW", None)
+            else:
+                os.environ["SHRINE_RAW"] = old_raw
+
+    @staticmethod
+    def _expected_keys(periods):
+        """Role-major, then set, then period-minor; keypoint-minor inside each group."""
+        n_periods = len(periods)
+        expected = []
+        for gi in range(2 * 2 * n_periods):
+            role = "OL" if gi // (2 * n_periods) == 0 else "DL"
+            rem = gi % (2 * n_periods)
+            s = "A" if rem // n_periods == 0 else "B"
+            p = periods[rem % n_periods]
+            for kp in TestAuditPose2dFullPeriods.KP_NAMES:
+                expected.append((role, s, p, kp))
+        return expected
+
+    def _run(self, n_periods):
+        tmp = tempfile.mkdtemp(prefix="shrine_p2dfull_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        tdir = Path(tmp)
+        periods = self._make_fixture(tdir, n_periods)
+        ns = self._load_with_art(tdir)
+        clips = pd.read_parquet(tdir / "clips.parquet")
+        keypoints = pd.read_parquet(tdir / "keypoints.parquet")
+        res = ns["audit_pose2d_full"](clips, keypoints, None)
+        return periods, res
+
+    def test_six_periods(self):
+        periods, res = self._run(6)
+        recs = res["missingness_records"]
+        n_kp = len(self.KP_NAMES)
+        self.assertEqual(len(recs), 2 * 2 * 6 * n_kp)
+        self.assertEqual({r["period"] for r in recs}, set(periods))
+        got = [(r["role"], r["set"], r["period"], r["keypoint"]) for r in recs]
+        self.assertEqual(got, self._expected_keys(periods))
+        self.assertEqual([r["n_rows"] for r in recs],
+                         [self.N_FRAMES_PER_CLIP_PLAYER] * len(recs))
+
+    def test_one_and_two_periods(self):
+        n_kp = len(self.KP_NAMES)
+        for n_periods in (1, 2):
+            with self.subTest(n_periods=n_periods):
+                periods, res = self._run(n_periods)
+                recs = res["missingness_records"]
+                self.assertEqual(len(recs), 2 * 2 * n_periods * n_kp)
+                self.assertEqual({r["period"] for r in recs}, set(periods))
+                got = [(r["role"], r["set"], r["period"], r["keypoint"]) for r in recs]
+                self.assertEqual(got, self._expected_keys(periods))
+
+    def test_resource_blocked(self):
+        tmp = tempfile.mkdtemp(prefix="shrine_p2dfull_nr_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        tdir = Path(tmp)
+        self._make_fixture(tdir, 6)
+        body = r"""
+import json, runpy, sys
+import pandas as pd
+art = sys.argv[2]
+ns = runpy.run_path(sys.argv[1], run_name="not_main")
+clips = pd.read_parquet(art + "/clips.parquet")
+kps = pd.read_parquet(art + "/keypoints.parquet")
+res = ns["audit_pose2d_full"](clips, kps, None)
+print("RESULT " + json.dumps({"n_records": len(res["missingness_records"])}))
+"""
+        driver = TestWindowsSafe.BLOCK_RESOURCE + body
+        env = {**os.environ, "SHRINE_ARTIFACTS": str(tdir), "SHRINE_RAW": str(tdir)}
+        r = subprocess.run([PY, "-c", driver, str(self.AUDIT), str(tdir)], cwd=str(REPO),
+                           env=env, capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        line = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")][-1]
+        payload = json.loads(line[len("RESULT "):])
+        self.assertEqual(payload["n_records"], 2 * 2 * 6 * len(self.KP_NAMES))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
