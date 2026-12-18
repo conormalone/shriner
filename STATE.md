@@ -222,3 +222,25 @@ Last updated: 2026-12-17 (PM, notebook explicit-path rule D33)
   and a D20 notebook; z-scoring per role inside training folds only (D12 leave-one-year-out, one-year
   degeneration reported not crashed).
 - Keep the D12 fold handling: leave-one-year-out, no crash on one year.
+
+## Gate rule — end-to-end synthetic run every cycle (D35, Conor 2026-12-18)
+
+- **Every cycle runs the end-to-end synthetic pipeline test** (`TestEndToEndSyntheticPipeline` in
+  `tests/test_checks.py`): `00 → 01 → 02 → 03 → 04` on synthetic raw data shaped like Conor's
+  laptop data, with **6 periods** and with **1 period**, `resource` blocked (simulated Windows),
+  temp `SHRINE_RAW`/`SHRINE_ARTIFACTS`/`SHRINE_OUTPUTS`. It must be green before a cycle is signed
+  off. Reason: the 2026-12-18 laptop failures (`No module named 'resource'`; period-sized group
+  `index 14 out of bounds for axis 0 with size 12`) would both have been caught by it.
+- **No hardcoded cardinalities.** Period/day/set/role/camera/team/year counts and keypoint/joint
+  counts are derived from the loaded data or metadata, never written as literals; a static test
+  (`TestNoHardcodedCardinality`) guards the 143/86/114 group constants and `range(12)` / `// 6` /
+  `% 3` patterns. Dataset-schema constants (23/26/133 keypoints, OL/DL roles) stay, with explicit
+  error messages when absent.
+
+## Encoding rule (D36, Conor 2026-12-18)
+
+- **Every text file read/write passes `encoding="utf-8"`** (writers also `newline="\n"`; CSV
+  writer `newline=""`). Never rely on the locale default — Windows is cp1252 and crashes on `∈`
+  in the audit report. `TestEncodingSafety` statically bans `read_text`/`write_text`/`read_csv`/
+  `to_csv`/`to_json`/`read_json`/text `open` without `encoding=`, and behaviourally runs the
+  pipeline under a forced non-UTF-8 codec.

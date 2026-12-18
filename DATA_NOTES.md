@@ -292,3 +292,45 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   returns `(None, [])` and a non-empty dir is used with exactly one candidate; source and notebook
   token scans). Existing tests unchanged and not weakened. `outputs/numbers.json` sha256
   unchanged (`ed6a1f7db8aea4b20ea3ba4066506a7dc54371347b5255f5be74f7eb5a02ff2b`).
+
+## D35 — catch-everything gate: end-to-end synthetic 6-period/1-period test + no hardcoded cardinalities (2026-12-18)
+
+- Conor, 12:05: "Get the validator to check it all please"; 12:12: "I don't want to have to keep
+  redoing this every time a new error comes up, this is the last one, catch everything."
+- Standing gate: every cycle runs `TestEndToEndSyntheticPipeline` (`tests/test_checks.py`) —
+  `00 → 01 → 02 → 03 → 04` on a minimal synthetic raw dataset built in a temp dir, with 6 periods
+  (Conor's laptop shape) and 1 period (Pi-shaped degenerate case), `resource` blocked in the child
+  process (Windows simulation), temp `SHRINE_RAW`/`SHRINE_ARTIFACTS`/`SHRINE_OUTPUTS`,
+  `SHRINE_BODY3D=""`. Green is a condition of sign-off. Both 2026-12-18 laptop failures
+  (`No module named 'resource'`; `index 14 is out of bounds for axis 0 with size 12` in
+  `audit_pose2d_full`) would have been caught by it.
+- No hardcoded cardinalities: period/day/set/role/camera/team/year and keypoint/joint counts are
+  derived from data/metadata; `TestNoHardcodedCardinality` statically guards against 143/86/114
+  literals and `range(12)` / `// 6` / `% 3` reappearing. Fixed in this cycle: `audit_pose2d_full`
+  set list + conf_by_set keys, hand-window labels, kp block counts, mask/report note counts,
+  `03_features.py` feature-definition mask counts, and the date/camera prose in `01_audit.py`.
+
+## D36 — UTF-8 is the contract for every text file; ASCII-locale regression gate (2026-12-18)
+
+- Conor, 15:10: `UnicodeEncodeError: 'charmap' codec can't encode character '\u2208' in position 12753`
+  when notebook 01 wrote `outputs/audit_report.md` on Windows. Cause: `(OUT / "audit_report.md").write_text(report)`
+  with no `encoding=`; Windows defaults to cp1252, which cannot encode `∈` (U+2208) in the report
+  prose. Linux defaults to UTF-8, so every previous run passed. Same pattern existed in all five
+  scripts, the test file and the notebooks.
+- Fix: every text read/write in `src/*.py`, `tests/test_checks.py` and notebook code cells now
+  passes `encoding="utf-8"` (`newline="\n"` on writers so bytes match across OSes; `newline=""` for
+  the thresholds CSV writer; binary/parquet I/O untouched). `subprocess(..., text=True)` calls also
+  pass `encoding="utf-8"`. Report text keeps its Unicode characters; no `errors=` swallowing.
+- Gate: `TestEncodingSafety` has a static AST check (no text I/O call in src/tests/notebooks
+  without `encoding=`) and a behavioural check that runs 00→04 on a 1-period synthetic dataset
+  under a forced non-UTF-8 default codec (`LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0`), asserts
+  the codec really is non-UTF-8, and asserts `audit_report.md` is valid UTF-8 containing U+2208.
+  Reverting only the audit write in a temp copy reproduces the UnicodeEncodeError and fails the
+  test. Also added this cycle (finishing D35): `TestEndToEndSyntheticPipeline` (6-period and
+  1-period, `resource` blocked), `TestNoHardcodedCardinality`, `TestIdentitySwapProxySets`
+  (unmapped sets → `unknown` bucket, no dropped frames), tests' 143/86/114 expectations derived
+  from raw via `canonical_counts_from_raw()`, `by_set_anchor` keys and the report scope line
+  derived from data.
+- Evidence: full suite 72 tests OK (64 before + 8 new) including determinism reruns;
+  `outputs/numbers.json`, `outputs/audit_report.md`, `outputs/q1_baseline.md`,
+  `outputs/q1_thresholds.csv` sha256 unchanged.

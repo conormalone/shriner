@@ -7,6 +7,7 @@ SKIP_DETERMINISM=1 to skip them.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -72,8 +73,40 @@ def periods_with_pose():
 
 
 def day_clips_raw():
-    clips = pd.read_csv(RAW / "clips.csv")
+    clips = pd.read_csv(RAW / "clips.csv", encoding="utf-8")
     return clips[clips.period.isin(periods_with_pose())].copy()
+
+
+_CANON_COUNTS_CACHE = {}
+
+
+def canonical_counts_from_raw():
+    """Expected canonical counts derived from RAW, not from literals.
+
+    canonical clips = raw clips whose period has pose; canonical reps = raw reps rows whose
+    rep_id is in those clips; has_contact = contact_frame notna; n_players = distinct players
+    per clip in raw pose2d.
+    """
+    if not _CANON_COUNTS_CACHE:
+        clips = day_clips_raw()
+        reps = pd.read_csv(RAW / "reps.csv", encoding="utf-8")
+        clip_ids = set(clips["clip_id"].astype(str))
+        rep_ids = set(clips["rep_id"].astype(str))
+        player_counts = {}
+        for period in periods_with_pose():
+            pc = pq.read_table(RAW / "pose2d" / f"{period}.parquet",
+                               columns=["clip_id", "player"]).to_pandas()
+            for cid, g in pc.groupby("clip_id", sort=False, observed=True):
+                player_counts[str(cid)] = int(g["player"].nunique())
+            del pc
+        _CANON_COUNTS_CACHE.update({
+            "n_clips": int(len(clips)),
+            "n_reps": int(reps["rep_id"].astype(str).isin(rep_ids).sum()),
+            "n_clips_with_contact": int(clips["contact_frame"].notna().sum()),
+            "n_clips_with_2_players": int(
+                sum(1 for cid, v in player_counts.items() if cid in clip_ids and v == 2)),
+        })
+    return _CANON_COUNTS_CACHE
 
 
 def sum_pose_frames():
@@ -86,7 +119,7 @@ _CLIP_PERIOD_CACHE = {}
 
 def clip_period_map():
     if not _CLIP_PERIOD_CACHE:
-        c = pd.read_csv(RAW / "clips.csv", usecols=["clip_id", "period"])
+        c = pd.read_csv(RAW / "clips.csv", usecols=["clip_id", "period"], encoding="utf-8")
         _CLIP_PERIOD_CACHE.update(dict(zip(c["clip_id"].astype(str), c["period"].astype(str))))
     return _CLIP_PERIOD_CACHE
 
@@ -114,10 +147,11 @@ class TestSchema(unittest.TestCase):
     def test_clips_schema_and_counts(self):
         t = pq.read_table(ART / "clips.parquet")
         self.assertEqual(t.column_names, CLIPS_COLS)
-        self.assertEqual(t.num_rows, 143)
+        self.assertEqual(t.num_rows, canonical_counts_from_raw()["n_clips"])
         df = t.to_pandas()
         self.assertTrue((df.n_players == 2).all())
-        self.assertEqual(int(df.has_contact.sum()), 114)
+        self.assertEqual(int(df.has_contact.sum()),
+                         canonical_counts_from_raw()["n_clips_with_contact"])
         self.assertEqual(int(df.n_frames_pose.sum()), sum_pose_frames())
 
     def test_pose2d_schema(self):
@@ -164,7 +198,7 @@ class TestSchema(unittest.TestCase):
 
     def test_small_tables_schema(self):
         reps = pq.read_table(ART / "reps.parquet")
-        self.assertEqual(reps.num_rows, 86)
+        self.assertEqual(reps.num_rows, canonical_counts_from_raw()["n_reps"])
         for c in REPS_REQUIRED:
             self.assertIn(c, reps.column_names)
         players = pq.read_table(ART / "players.parquet")
@@ -182,9 +216,9 @@ class TestSchema(unittest.TestCase):
         self.assertEqual(133 * 2 * n, 10946698)
 
     def test_no_duplicates_and_sorted_pose2d_pose3d(self):
-        kp = pd.read_csv(RAW / "keypoints.csv").sort_values("index")
+        kp = pd.read_csv(RAW / "keypoints.csv", encoding="utf-8").sort_values("index")
         names2d = kp[kp.body_and_feet == 1]["name"].tolist()
-        names3d = pd.read_csv(RAW / "joints3d.csv")["name"].tolist()
+        names3d = pd.read_csv(RAW / "joints3d.csv", encoding="utf-8")["name"].tolist()
         for name, names in (("pose2d", names2d), ("pose3d", names3d)):
             d = pq.read_table(ART / f"{name}.parquet", columns=["clip_id", "player", "frame_idx", "keypoint"]).to_pandas()
             k = len(names)
@@ -202,7 +236,7 @@ class TestSchema(unittest.TestCase):
             self.assertEqual(set(d["player"].astype(str).unique()), {"offense", "defense"})
 
     def test_pose2d_full_structure_streaming(self):
-        kp = pd.read_csv(RAW / "keypoints.csv").sort_values("index")["name"].tolist()
+        kp = pd.read_csv(RAW / "keypoints.csv", encoding="utf-8").sort_values("index")["name"].tolist()
         names = np.array(kp)
         pf = pq.ParquetFile(ART / "pose2d_full.parquet")
         frames_rows = []
@@ -272,7 +306,7 @@ class TestNoFabrication(unittest.TestCase):
         return picks[:3]
 
     def test_pose2d_matches_raw_spotcheck(self):
-        kp = pd.read_csv(RAW / "keypoints.csv").sort_values("index")
+        kp = pd.read_csv(RAW / "keypoints.csv", encoding="utf-8").sort_values("index")
         names = kp[kp.body_and_feet == 1]["name"].tolist()
         for cid in self._clips3():
             period = clip_period_map()[cid]
@@ -305,7 +339,7 @@ class TestNoFabrication(unittest.TestCase):
             self.assertFalse(bool(np.isinf(vals).any()))
 
     def test_pose3d_matches_raw_spotcheck(self):
-        joints = pd.read_csv(RAW / "joints3d.csv")["name"].tolist()
+        joints = pd.read_csv(RAW / "joints3d.csv", encoding="utf-8")["name"].tolist()
         for cid in self._clips3():
             period = clip_period_map()[cid]
             raw = pd.read_parquet(RAW / "pose3d" / f"{period}.parquet")
@@ -335,7 +369,7 @@ class TestNoFabrication(unittest.TestCase):
             self.assertFalse(bool(np.isinf(vals).any()))
 
     def test_pose2d_full_matches_raw_spotcheck_and_no_inf(self):
-        kp = pd.read_csv(RAW / "keypoints.csv").sort_values("index")["name"].tolist()
+        kp = pd.read_csv(RAW / "keypoints.csv", encoding="utf-8").sort_values("index")["name"].tolist()
         cid = self._clips3()[0]
         period = clip_period_map()[cid]
         raw = pd.read_parquet(RAW / "pose2d_full" / f"{period}.parquet")
@@ -363,7 +397,7 @@ class TestNoFabrication(unittest.TestCase):
 class TestLabels(unittest.TestCase):
     def setUp(self):
         self.reps = pq.read_table(ART / "reps.parquet").to_pandas()
-        self.numbers = json.loads((OUT / "numbers.json").read_text())
+        self.numbers = json.loads((OUT / "numbers.json").read_text(encoding="utf-8"))
 
     def test_win_values(self):
         for col in ("win_offense", "win_defense"):
@@ -375,7 +409,7 @@ class TestLabels(unittest.TestCase):
         self.assertTrue((self.reps["label_mapping_version"] == "PROVISIONAL_P1_v1").all())
 
     def test_grades_overlap_zero(self):
-        grades = pd.read_csv(RAW / "grades.csv")
+        grades = pd.read_csv(RAW / "grades.csv", encoding="utf-8")
         grades["rep_id"] = grades["rep_id"].astype(str)
         day_reps = set(self.reps["rep_id"].astype(str))
         self.assertEqual(len(set(grades["rep_id"]) & day_reps), 0)
@@ -388,7 +422,7 @@ class TestLabels(unittest.TestCase):
             src = self.reps[f"label_source_{side}"].astype(str)
             jersey = self.reps[f"jersey_{side}"]
             f = lb["funnel"][role]
-            self.assertEqual(f["reps"], 86)
+            self.assertEqual(f["reps"], canonical_counts_from_raw()["n_reps"])
             self.assertEqual(f["jersey_resolved"], int(jersey.notna().sum()))
             self.assertEqual(f["charting_row_matched"], int((src != "none").sum()))
             self.assertEqual(f["binary_defined"], int(win.notna().sum()))
@@ -404,7 +438,7 @@ class TestLabels(unittest.TestCase):
 
 class TestAudit(unittest.TestCase):
     def test_numbers_structure(self):
-        text = (OUT / "numbers.json").read_text()
+        text = (OUT / "numbers.json").read_text(encoding="utf-8")
         bad = []
 
         def _reject(x):
@@ -433,12 +467,15 @@ class TestAudit(unittest.TestCase):
         for b in AUDIT_BLOCKS:
             self.assertIn(b, audit, f"missing audit block {b}")
         self.assertEqual(audit["keypoints"]["pelvis_handling"], "origin_zero")
-        self.assertEqual(audit["inventory"]["n_clips"], 143)
-        self.assertEqual(audit["inventory"]["n_reps"], 86)
-        self.assertEqual(audit["inventory"]["n_clips_with_2_players"], 143)
-        self.assertEqual(audit["contact_marker"]["n_clips_with_contact"], 114)
+        exp = canonical_counts_from_raw()
+        self.assertEqual(audit["inventory"]["n_clips"], exp["n_clips"])
+        self.assertEqual(audit["inventory"]["n_reps"], exp["n_reps"])
+        self.assertEqual(audit["inventory"]["n_clips_with_2_players"],
+                         exp["n_clips_with_2_players"])
+        self.assertEqual(audit["contact_marker"]["n_clips_with_contact"],
+                         exp["n_clips_with_contact"])
         self.assertTrue(isinstance(audit["qc_notes"], list) and len(audit["qc_notes"]) > 0)
-        self.assertIn("What this means for Phase 1", (OUT / "audit_report.md").read_text())
+        self.assertIn("What this means for Phase 1", (OUT / "audit_report.md").read_text(encoding="utf-8"))
 
 
 class TestDeterminism(unittest.TestCase):
@@ -450,7 +487,7 @@ class TestDeterminism(unittest.TestCase):
             env["SHRINE_ARTIFACTS"] = str(tmp)
             env["SHRINE_RAW"] = str(RAW)
             r = subprocess.run([PY, str(REPO / "src/00_canonicalize.py")], cwd=str(REPO), env=env,
-                               capture_output=True, text=True, timeout=900)
+                               capture_output=True, text=True, encoding="utf-8", timeout=900)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             names = ["clips", "reps", "players", "pose2d", "pose3d", "pose2d_full", "boxes2d"]
             differed = []
@@ -476,10 +513,10 @@ class TestDeterminism(unittest.TestCase):
             env["SHRINE_OUTPUTS"] = str(tmp)
             env["SHRINE_RAW"] = str(RAW)
             r = subprocess.run([PY, str(REPO / "src/01_audit.py"), "--no-stamp"], cwd=str(REPO), env=env,
-                               capture_output=True, text=True, timeout=900)
+                               capture_output=True, text=True, encoding="utf-8", timeout=900)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            a = json.loads((OUT / "numbers.json").read_text())
-            b = json.loads((tmp / "numbers.json").read_text())
+            a = json.loads((OUT / "numbers.json").read_text(encoding="utf-8"))
+            b = json.loads((tmp / "numbers.json").read_text(encoding="utf-8"))
             da = json.dumps(a["audit"], sort_keys=True)
             db = json.dumps(b["audit"], sort_keys=True)
             self.assertEqual(hashlib.sha256(da.encode()).hexdigest(), hashlib.sha256(db.encode()).hexdigest(),
@@ -499,9 +536,9 @@ QC_REPORT = ART / "qc_report.json"
 
 
 def _kp_orders():
-    keypoints = pd.read_csv(RAW / "keypoints.csv").sort_values("index")
+    keypoints = pd.read_csv(RAW / "keypoints.csv", encoding="utf-8").sort_values("index")
     kp2d = keypoints[keypoints["body_and_feet"] == 1]["name"].astype(str).tolist()
-    kp3d = pd.read_csv(RAW / "joints3d.csv")["name"].astype(str).tolist()
+    kp3d = pd.read_csv(RAW / "joints3d.csv", encoding="utf-8")["name"].astype(str).tolist()
     return kp2d, kp3d
 
 
@@ -620,7 +657,7 @@ class TestPhase1(unittest.TestCase):
         self.assertTrue((got == expected).all(), "contact-window rows are not complete")
 
     def test_observed_and_interpolation_rules(self):
-        qc = json.loads(QC_REPORT.read_text())
+        qc = json.loads(QC_REPORT.read_text(encoding="utf-8"))
         cut2 = qc["preprocess"]["confidence"]["by_source"]["2d"]["cutoff"]
         cut3 = qc["preprocess"]["confidence"]["by_source"]["3d"]["cutoff"]
         clips = pd.read_parquet(ART / "clips.parquet").sort_values("clip_id").reset_index(drop=True)
@@ -681,7 +718,7 @@ class TestPhase1(unittest.TestCase):
 
     def test_smoothing_recompute(self):
         from scipy.signal import butter, filtfilt
-        qc = json.loads(QC_REPORT.read_text())
+        qc = json.loads(QC_REPORT.read_text(encoding="utf-8"))
         chosen = qc["preprocess"]["smoothing"]["chosen_cutoff_hz"]
         clips = pd.read_parquet(ART / "clips.parquet").sort_values("clip_id").reset_index(drop=True)
         c = clips.iloc[0]
@@ -715,7 +752,7 @@ class TestPhase1(unittest.TestCase):
             bad.append(x)
             return None
 
-        qc = json.loads(QC_REPORT.read_text(), parse_constant=_reject)
+        qc = json.loads(QC_REPORT.read_text(encoding="utf-8"), parse_constant=_reject)
         self.assertEqual(bad, [], "qc_report.json has non-finite literals")
         self.assertIn("meta", qc)
         self.assertIn("preprocess", qc)
@@ -723,7 +760,7 @@ class TestPhase1(unittest.TestCase):
         for k in ("definition", "confidence", "bone_length", "interpolation", "drops",
                   "smoothing", "coverage", "qc_notes"):
             self.assertIn(k, pre)
-        d = json.loads((OUT / "numbers.json").read_text(), parse_constant=_reject)
+        d = json.loads((OUT / "numbers.json").read_text(encoding="utf-8"), parse_constant=_reject)
         self.assertEqual(bad, [], "numbers.json has non-finite literals")
         self.assertEqual(json.dumps(d["preprocess"], sort_keys=True),
                          json.dumps(pre, sort_keys=True))
@@ -731,12 +768,14 @@ class TestPhase1(unittest.TestCase):
         self.assertIn("label_mapping", d)
         for b in AUDIT_BLOCKS:
             self.assertIn(b, d["audit"])
-        self.assertEqual(d["audit"]["inventory"]["n_reps"], 86)
-        self.assertEqual(d["audit"]["inventory"]["n_clips"], 143)
+        self.assertEqual(d["audit"]["inventory"]["n_reps"],
+                         canonical_counts_from_raw()["n_reps"])
+        self.assertEqual(d["audit"]["inventory"]["n_clips"],
+                         canonical_counts_from_raw()["n_clips"])
         self.assertEqual(d["label_mapping"]["version"], "PROVISIONAL_P1_v1")
 
     def test_cutoffs_and_preservation(self):
-        qc = json.loads(QC_REPORT.read_text())["preprocess"]
+        qc = json.loads(QC_REPORT.read_text(encoding="utf-8"))["preprocess"]
         for src, name in (("2d", "pose2d.parquet"), ("3d", "pose3d.parquet")):
             conf = pd.read_parquet(ART / name, columns=["conf"])["conf"].to_numpy(dtype=np.float64)
             conf = conf[np.isfinite(conf)]
@@ -764,7 +803,7 @@ class TestPhase1(unittest.TestCase):
         self.assertEqual(sm["early_window_end_s"], 0.4)
 
     def test_drops_rule(self):
-        qc = json.loads(QC_REPORT.read_text())["preprocess"]
+        qc = json.loads(QC_REPORT.read_text(encoding="utf-8"))["preprocess"]
         drops = qc["drops"]
         clips = pd.read_parquet(ART / "clips.parquet")
         w_map = {str(r.clip_id): int(np.round(0.5 * float(r.fps))) for r in clips.itertuples()}
@@ -806,7 +845,7 @@ class TestPhase1(unittest.TestCase):
         self.assertTrue((per_rep == 1).all(), "drop flag not constant within a rep")
 
     def test_bone_length_diagnostic(self):
-        qc = json.loads(QC_REPORT.read_text())["preprocess"]
+        qc = json.loads(QC_REPORT.read_text(encoding="utf-8"))["preprocess"]
         bl = qc["bone_length"]
         for src in ("2d", "3d"):
             self.assertFalse(bl[src]["applied_as_gate"])
@@ -844,10 +883,10 @@ class TestPhase1(unittest.TestCase):
             env["SHRINE_OUTPUTS"] = str(tmp_out)
             env["SHRINE_RAW"] = str(RAW)
             r = subprocess.run([PY, str(REPO / "src/02_preprocess.py"), "--no-stamp"], cwd=str(REPO),
-                               env=env, capture_output=True, text=True, timeout=1800)
+                               env=env, capture_output=True, text=True, encoding="utf-8", timeout=1800)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            a = json.loads(QC_REPORT.read_text())["preprocess"]
-            b = json.loads((tmp_art / "qc_report.json").read_text())["preprocess"]
+            a = json.loads(QC_REPORT.read_text(encoding="utf-8"))["preprocess"]
+            b = json.loads((tmp_art / "qc_report.json").read_text(encoding="utf-8"))["preprocess"]
             ha = hashlib.sha256(json.dumps(a, sort_keys=True).encode()).hexdigest()
             hb = hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest()
             self.assertEqual(ha, hb, "preprocess block differs between runs")
@@ -858,7 +897,7 @@ class TestPhase1(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_windows_safe_source(self):
-        text = (REPO / "src/02_preprocess.py").read_text()
+        text = (REPO / "src/02_preprocess.py").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"\b(?:import|from)\s+(?:fcntl|pwd|termios)\b", text))
         self.assertNotIn("os.fork", text)
         self.assertNotIn("/proc", text)
@@ -1002,7 +1041,7 @@ def _p2_b3d_names(root):
         if not cands:
             return list(_P2_B3D_NAMES_FALLBACK)
         p = cands[0]
-    return pd.read_csv(p)["name"].astype(str).tolist()
+    return pd.read_csv(p, encoding="utf-8")["name"].astype(str).tolist()
 
 
 def _p2_b3d_clips(root):
@@ -1261,7 +1300,7 @@ class TestPhase2(unittest.TestCase):
         self.assertTrue(set(f["role"].astype(str).unique()).issubset({"OL", "DL"}))
         self.assertTrue(((f["player"].astype(str) == "offense") == (f["role"].astype(str) == "OL")).all())
 
-        nums = json.loads(NUMBERS.read_text())["features"]
+        nums = json.loads(NUMBERS.read_text(encoding="utf-8"))["features"]
         b3d_clips = set(nums["body3d_coverage"]["clips_with_body3d"])
         for cid, grp in f.groupby(f["clip_id"].astype(str)):
             self.assertEqual(bool(grp["has_body3d"].iloc[0]), cid in b3d_clips, f"has_body3d wrong for {cid}")
@@ -1324,7 +1363,7 @@ class TestPhase2(unittest.TestCase):
         names = _p2_b3d_names(root)
         clips = pd.read_parquet(ART / "clips.parquet")
         clips["clip_id"] = clips["clip_id"].astype(str)
-        nums = json.loads(NUMBERS.read_text())["features"]
+        nums = json.loads(NUMBERS.read_text(encoding="utf-8"))["features"]
         cutoff = float(nums["inputs"]["cutoff_hz_used"])
         f = pd.read_parquet(FEATURES)
         b3d_clips = [c for c in _p2_b3d_clips(root) if c in set(f["clip_id"].astype(str))]
@@ -1433,7 +1472,7 @@ class TestPhase2(unittest.TestCase):
                                     f"{cid} {pl} bin {b} {col}: recomputed {v} vs parquet {got}")
 
     def test_anchor_and_pose_detection(self):
-        nums = json.loads(NUMBERS.read_text())["features"]
+        nums = json.loads(NUMBERS.read_text(encoding="utf-8"))["features"]
         a = nums["anchor"]
         self.assertEqual(a["n_metadata"] + a["n_pose_body3d"] + a["n_none"], a["n_clips_total"])
         by = a["by_set"]
@@ -1536,7 +1575,7 @@ class TestPhase2(unittest.TestCase):
         self.assertTrue(set(o["anchor_source"].astype(str).unique()).issubset({"metadata", "pose_body3d"}))
         self.assertTrue((o["f_end"] >= o["f_start"]).all())
 
-        nums = json.loads(NUMBERS.read_text())["features"]
+        nums = json.loads(NUMBERS.read_text(encoding="utf-8"))["features"]
         self.assertEqual(len(o), nums["outcomes"]["n_clips_outcomes"])
 
         # labels match reps.parquet
@@ -1649,11 +1688,12 @@ class TestPhase2(unittest.TestCase):
                     self.assertTrue(bool(r.separation_censored))
 
     def test_feature_coverage_and_numbers(self):
-        nums = json.loads(NUMBERS.read_text())
+        nums = json.loads(NUMBERS.read_text(encoding="utf-8"))
         for blk in ("meta", "label_mapping", "audit", "preprocess", "features"):
             self.assertIn(blk, nums)
         # Phase 0/1 blocks intact
-        self.assertEqual(nums["audit"]["inventory"]["n_reps"], 86)
+        self.assertEqual(nums["audit"]["inventory"]["n_reps"],
+                         canonical_counts_from_raw()["n_reps"])
         self.assertTrue(set(AUDIT_BLOCKS).issubset(set(nums["audit"].keys())))
         self.assertTrue(set(["definition", "confidence", "bone_length", "interpolation", "drops",
                              "smoothing", "coverage", "qc_notes"]).issubset(
@@ -1780,16 +1820,16 @@ class TestPhase2(unittest.TestCase):
             env["SHRINE_RAW"] = str(RAW)
             # mirror the main run's body3d resolution: if it resolved through the env override
             # (candidates_tried has one entry) pass that root, else leave discovery as it was
-            main_cov = json.loads(NUMBERS.read_text())["features"]["body3d_coverage"]
+            main_cov = json.loads(NUMBERS.read_text(encoding="utf-8"))["features"]["body3d_coverage"]
             if len(main_cov.get("candidates_tried") or []) == 1 and main_cov.get("root"):
                 env["SHRINE_BODY3D"] = str(main_cov["root"])
             else:
                 env.pop("SHRINE_BODY3D", None)
             r = subprocess.run([PY, str(REPO / "src/03_features.py"), "--no-stamp"], cwd=str(REPO),
-                               env=env, capture_output=True, text=True, timeout=3600)
+                               env=env, capture_output=True, text=True, encoding="utf-8", timeout=3600)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            a = json.loads(NUMBERS.read_text())["features"]
-            b = json.loads((tmp_out / "numbers.json").read_text())["features"]
+            a = json.loads(NUMBERS.read_text(encoding="utf-8"))["features"]
+            b = json.loads((tmp_out / "numbers.json").read_text(encoding="utf-8"))["features"]
             # the two stamp fields are null under --no-stamp by design; everything else must match
             for blk in (a, b):
                 blk["meta"] = dict(blk.get("meta") or {})
@@ -1810,7 +1850,7 @@ class TestPhase2(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_windows_safe_source(self):
-        text = (REPO / "src/03_features.py").read_text()
+        text = (REPO / "src/03_features.py").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"\b(?:import|from)\s+(?:fcntl|pwd|termios)\b", text))
         self.assertNotIn("os.fork", text)
         self.assertNotIn("/proc", text)
@@ -1893,7 +1933,7 @@ def q1_mod():
 
 
 def _q1_numbers():
-    return json.loads(NUMBERS.read_text())["q1_baseline"]
+    return json.loads(NUMBERS.read_text(encoding="utf-8"))["q1_baseline"]
 
 
 def _q1_mean_finite(vals):
@@ -2378,7 +2418,7 @@ class TestPhase3(unittest.TestCase):
 
     # ---------------- 9. numbers + previous blocks ----------------
     def test_q1_numbers_and_previous_blocks(self):
-        all_nums = json.loads(NUMBERS.read_text())
+        all_nums = json.loads(NUMBERS.read_text(encoding="utf-8"))
         nums = all_nums["q1_baseline"]
         for key in ("meta", "inputs", "definition", "coverage", "models", "surfaces",
                     "quintiles", "compensation", "validation", "robustness", "thresholds",
@@ -2431,7 +2471,8 @@ class TestPhase3(unittest.TestCase):
             self.assertTrue(path.exists(), f"missing {path}")
             self.assertGreater(path.stat().st_size, 1000)
         # prior blocks intact
-        self.assertEqual(int(all_nums["features"]["inputs"]["n_reps"]), 86)
+        self.assertEqual(int(all_nums["features"]["inputs"]["n_reps"]),
+                         canonical_counts_from_raw()["n_reps"])
         for key in ("meta", "label_mapping", "audit", "preprocess", "features"):
             self.assertIn(key, all_nums)
         self.assertIn("preprocess", all_nums)
@@ -2475,17 +2516,17 @@ class TestPhase3(unittest.TestCase):
             env["SHRINE_OUTPUTS"] = str(tmp_out)
             env["SHRINE_RAW"] = str(RAW)
             # the qc_notes carry the body3d candidate list: resolve the same way as the main run
-            main_root = (json.loads(NUMBERS.read_text())["q1_baseline"]["inputs"]
+            main_root = (json.loads(NUMBERS.read_text(encoding="utf-8"))["q1_baseline"]["inputs"]
                          .get("body3d") or {}).get("root")
             if main_root:
                 env["SHRINE_BODY3D"] = str(main_root)
             else:
                 env.pop("SHRINE_BODY3D", None)
             r = subprocess.run([PY, str(Q1_SCRIPT), "--no-stamp"], cwd=str(REPO), env=env,
-                               capture_output=True, text=True, timeout=3600)
+                               capture_output=True, text=True, encoding="utf-8", timeout=3600)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            a = json.loads(NUMBERS.read_text())["q1_baseline"]
-            b = json.loads((tmp_out / "numbers.json").read_text())["q1_baseline"]
+            a = json.loads(NUMBERS.read_text(encoding="utf-8"))["q1_baseline"]
+            b = json.loads((tmp_out / "numbers.json").read_text(encoding="utf-8"))["q1_baseline"]
             for blk in (a, b):
                 blk["meta"] = dict(blk.get("meta") or {})
                 blk["meta"]["git_commit"] = None
@@ -2519,7 +2560,7 @@ class TestPhase3(unittest.TestCase):
 
     # ---------------- 11. Windows-safe source ----------------
     def test_windows_safe_source(self):
-        text = Q1_SCRIPT.read_text()
+        text = Q1_SCRIPT.read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"\b(?:import|from)\s+(?:fcntl|pwd|termios)\b", text))
         self.assertNotIn("os.fork", text)
         self.assertNotIn("/proc", text)
@@ -2618,7 +2659,7 @@ else:
         for script in scripts:
             with self.subTest(script=script.name):
                 r = subprocess.run([PY, "-c", driver, str(script)], cwd=str(REPO),
-                                   capture_output=True, text=True, timeout=600)
+                                   capture_output=True, text=True, encoding="utf-8", timeout=600)
                 self.assertEqual(r.returncode, 0,
                                  f"{script.name}: rc={r.returncode}\n{r.stdout}\n{r.stderr}")
 
@@ -2639,7 +2680,7 @@ print(json.dumps({"rss_str": s, "formatted": f"{s} MB"}))
         for script in scripts:
             with self.subTest(script=script.name):
                 r = subprocess.run([PY, "-c", blocked, str(script)], cwd=str(REPO),
-                                   capture_output=True, text=True, timeout=600)
+                                   capture_output=True, text=True, encoding="utf-8", timeout=600)
                 self.assertEqual(r.returncode, 0,
                                  f"{script.name}: rc={r.returncode}\n{r.stdout}\n{r.stderr}")
                 payload = json.loads(r.stdout.strip().splitlines()[-1])
@@ -2657,7 +2698,7 @@ for p in sys.argv[1:]:
 print(json.dumps(out))
 """
         r = subprocess.run([PY, "-c", driver] + [str(p) for p in scripts], cwd=str(REPO),
-                           capture_output=True, text=True, timeout=600)
+                           capture_output=True, text=True, encoding="utf-8", timeout=600)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
         for script in scripts:
@@ -2680,7 +2721,7 @@ print("RESULT " + json.dumps({
 """
         env = {**os.environ, "SHRINE_BODY3D": ""}
         r = subprocess.run([PY, "-c", driver, str(script)], cwd=str(REPO), env=env,
-                           capture_output=True, text=True, timeout=600)
+                           capture_output=True, text=True, encoding="utf-8", timeout=600)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         line = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")][-1]
         res = json.loads(line[len("RESULT "):])
@@ -2695,7 +2736,7 @@ print("RESULT " + json.dumps({
             (tdir / "clip_dummy.npz").write_bytes(b"")
             env = {**os.environ, "SHRINE_BODY3D": str(tdir)}
             r = subprocess.run([PY, "-c", driver, str(script)], cwd=str(REPO), env=env,
-                               capture_output=True, text=True, timeout=600)
+                               capture_output=True, text=True, encoding="utf-8", timeout=600)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             line = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")][-1]
             res = json.loads(line[len("RESULT "):])
@@ -2877,11 +2918,539 @@ print("RESULT " + json.dumps({"n_records": len(res["missingness_records"])}))
         driver = TestWindowsSafe.BLOCK_RESOURCE + body
         env = {**os.environ, "SHRINE_ARTIFACTS": str(tdir), "SHRINE_RAW": str(tdir)}
         r = subprocess.run([PY, "-c", driver, str(self.AUDIT), str(tdir)], cwd=str(REPO),
-                           env=env, capture_output=True, text=True, timeout=600)
+                           env=env, capture_output=True, text=True, encoding="utf-8", timeout=600)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         line = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")][-1]
         payload = json.loads(line[len("RESULT "):])
         self.assertEqual(payload["n_records"], 2 * 2 * 6 * len(self.KP_NAMES))
+
+
+class TestEndToEndSyntheticPipeline(unittest.TestCase):
+    """Full 00 -> 04 run on a minimal synthetic raw dataset, in temp dirs only.
+
+    Catches the whole chain (synthetic 6-period and 1-period shapes), with `resource` blocked in
+    every child process (Windows simulation), SHRINE_BODY3D="" and temp RAW/ARTIFACTS/OUTPUTS.
+    The synthetic fixture is built here from the documented raw schema; the test never reads
+    ~/data/shrine or the repo artifacts/ (only the repo's feature_definitions.md, to prove it is
+    not modified).
+    """
+
+    BODY23 = [
+        "nose", "left_eye", "right_eye", "left_ear", "right_ear",
+        "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+        "left_wrist", "right_wrist", "left_hip", "right_hip",
+        "left_knee", "right_knee", "left_ankle", "right_ankle",
+        "left_big_toe", "left_small_toe", "left_heel",
+        "right_big_toe", "right_small_toe", "right_heel",
+    ]
+    FACE68 = [f"face_{i}" for i in range(68)]
+    HAND_FINGERS = [
+        "thumb1", "thumb2", "thumb3", "thumb4",
+        "forefinger1", "forefinger2", "forefinger3", "forefinger4",
+        "middle_finger1", "middle_finger2", "middle_finger3", "middle_finger4",
+        "ring_finger1", "ring_finger2", "ring_finger3", "ring_finger4",
+        "pinky_finger1", "pinky_finger2", "pinky_finger3", "pinky_finger4",
+    ]
+    LEFT21 = ["left_hand_root"] + [f"left_hand_{f}" for f in HAND_FINGERS]
+    RIGHT21 = ["right_hand_root"] + [f"right_hand_{f}" for f in HAND_FINGERS]
+    KP133 = BODY23 + FACE68 + LEFT21 + RIGHT21
+    JOINTS26 = [
+        "pelvis", "spine_1", "spine_2", "spine_3", "spine_4", "spine_5",
+        "head", "head_end", "left_clavicle", "left_shoulder", "left_elbow", "left_wrist",
+        "right_clavicle", "right_shoulder", "right_elbow", "right_wrist",
+        "left_hip", "left_knee", "left_ankle", "left_foot", "left_toe",
+        "right_hip", "right_knee", "right_ankle", "right_foot", "right_toe",
+    ]
+    CHART = (("offense", "OG", 50, "neutral"), ("defense", "DT", 90, "positive"))
+    N_FRAMES_TOTAL = 40
+    N_POSE_FRAMES = 30          # pose frames 0..29
+    FPS = 30.0
+    CLIP_FRAMES_50 = [2, 3, 4]
+    SCRIPTS = [
+        "00_canonicalize.py", "01_audit.py", "02_preprocess.py",
+        "03_features.py", "04_q1_baseline.py",
+    ]
+    TIMEOUT_S = 1800
+
+    @classmethod
+    def _make_raw(cls, raw: Path, n_periods: int):
+        """Write the minimal synthetic raw dataset; returns the period names."""
+        for sub in ("pose2d", "pose3d", "pose2d_full",
+                    "masks/field_lines", "masks/end_zone", "masks/jersey_numbers"):
+            (raw / sub).mkdir(parents=True, exist_ok=True)
+        periods = [f"2026-01-25_p{i}" for i in range(n_periods)]
+        clip_rows, rep_rows, jersey_rows, chart_rows = [], [], [], []
+        for p in periods:
+            for ri in range(2):
+                rep_id = f"{p}_r{ri}"
+                rep_rows.append({
+                    "rep_id": rep_id, "period": p, "rep": ri, "date": "2026-01-25",
+                    "team": "East", "drill": "1on1 OL vs DL pass rush", "year": 2026,
+                    "clips": 2,
+                })
+                for side, position, jersey, outcome in cls.CHART:
+                    chart_rows.append({
+                        "rep_id": rep_id, "side": side, "position": position,
+                        "jersey": jersey, "outcome": outcome, "source": "synthetic",
+                    })
+                for set_code, camera in (("A", "EZ"), ("B", "EZ2")):
+                    cid = f"{rep_id}_{set_code}"
+                    clip_rows.append({
+                        "clip_id": cid, "rep_id": rep_id, "set": set_code, "period": p,
+                        "rep": ri, "camera": camera, "year": 2026,
+                        "video": f"videos/{cid}.mp4", "frames": cls.N_FRAMES_TOTAL,
+                        "fps": cls.FPS, "width": 1280, "height": 720,
+                        "pose_first_frame": 0, "pose_last_frame": cls.N_POSE_FRAMES - 1,
+                        "rep_start_frame": 2, "contact_frame": 14, "rep_end_frame": 28,
+                    })
+                    for side, _pos, jersey, _out in cls.CHART:
+                        jersey_rows.append({"clip_id": cid, "player": side, "jersey": jersey})
+        pd.DataFrame(rep_rows).to_csv(raw / "reps.csv", index=False, encoding="utf-8")
+        pd.DataFrame(clip_rows).to_csv(raw / "clips.csv", index=False, encoding="utf-8")
+        pd.DataFrame(jersey_rows).to_csv(raw / "jerseys.csv", index=False, encoding="utf-8")
+        pd.DataFrame(chart_rows).to_csv(raw / "charting.csv", index=False, encoding="utf-8")
+        pd.DataFrame(columns=["rep_id", "grader", "winner", "move", "counter"]).to_csv(
+            raw / "grades.csv", index=False, encoding="utf-8")
+        pd.DataFrame({
+            "index": np.arange(len(cls.KP133)),
+            "name": cls.KP133,
+            "body_and_feet": [1 if n in cls.BODY23 else 0 for n in cls.KP133],
+        }).to_csv(raw / "keypoints.csv", index=False, encoding="utf-8")
+        pd.DataFrame({
+            "name": cls.JOINTS26,
+            "side": ["center"] * len(cls.JOINTS26),
+            "nvidia_index": np.arange(len(cls.JOINTS26)),
+            "note": [""] * len(cls.JOINTS26),
+        }).to_csv(raw / "joints3d.csv", index=False, encoding="utf-8")
+
+        rng = np.random.default_rng(0)
+        for p in periods:
+            rows2, rows3, rowsf = [], [], []
+            for c in [x for x in clip_rows if x["period"] == p]:
+                for player in ("offense", "defense"):
+                    for f in range(cls.N_POSE_FRAMES):
+                        t = f / cls.FPS
+                        bx = 400.0 + 100.0 * rng.random()
+                        by = 200.0 + 50.0 * rng.random()
+                        r2 = {"clip_id": c["clip_id"], "frame": f, "player": player,
+                              "box_x1": bx, "box_y1": by, "box_x2": bx + 80.0,
+                              "box_y2": by + 160.0}
+                        for j, k in enumerate(cls.BODY23):
+                            x = 500.0 + 3.0 * j + 10.0 * np.sin(2 * np.pi * 0.8 * t)
+                            y = 300.0 + 2.0 * j + 5.0 * np.cos(2 * np.pi * 0.8 * t)
+                            r2[f"{k}_x"] = x
+                            r2[f"{k}_y"] = y
+                            r2[f"{k}_score"] = 2.5
+                            r2[f"{k}_x_clean"] = x
+                            r2[f"{k}_y_clean"] = y
+                            r2[f"{k}_flag"] = 0
+                        rows2.append(r2)
+                        r3 = {"clip_id": c["clip_id"], "frame": f, "player": player,
+                              "pelvis_conf": 0.95}
+                        for j, jn in enumerate(cls.JOINTS26):
+                            if jn == "pelvis":
+                                continue
+                            r3[f"{jn}_x"] = 0.1 * j
+                            r3[f"{jn}_y"] = 0.05 * j + 0.01 * np.sin(2 * np.pi * 0.5 * t)
+                            r3[f"{jn}_z"] = 0.02 * j
+                            r3[f"{jn}_conf"] = 0.95
+                        rows3.append(r3)
+                        rf = {"clip_id": c["clip_id"], "frame": f, "player": player}
+                        for j, k in enumerate(cls.KP133):
+                            rf[f"{k}_x"] = 500.0 + j
+                            rf[f"{k}_y"] = 300.0 + j
+                            rf[f"{k}_score"] = 2.5
+                        rowsf.append(rf)
+            pd.DataFrame(rows2).to_parquet(raw / "pose2d" / f"{p}.parquet", index=False)
+            pd.DataFrame(rows3).to_parquet(raw / "pose3d" / f"{p}.parquet", index=False)
+            pd.DataFrame(rowsf).to_parquet(raw / "pose2d_full" / f"{p}.parquet", index=False)
+
+        fr = np.asarray(cls.CLIP_FRAMES_50, dtype=np.int32)
+        sc = np.asarray([0.9, 0.85, 0.8][:len(fr)], dtype=np.float32)
+        box = np.asarray([[0, 0, 10, 10], [1, 1, 11, 11], [2, 2, 12, 12]][:len(fr)],
+                         dtype=np.float32)
+        mask = np.zeros((len(fr), 360, 80), dtype=np.uint8)
+        mask[:, 100, 10] = 255
+        for ci, c in enumerate(clip_rows):
+            cid = c["clip_id"]
+            np.savez(raw / "masks" / "field_lines" / f"{cid}.npz",
+                     frame=fr, score=sc, box=box, mask=mask)
+            if ci % 2 == 0:
+                np.savez(raw / "masks" / "end_zone" / f"{cid}.npz",
+                         query=np.array("line"), frame=fr, score=sc, box=box, mask=mask)
+                np.savez(raw / "masks" / "jersey_numbers" / f"{cid}.npz",
+                         frame=fr, score=sc, box=box, mask=mask)
+        return periods
+
+    @staticmethod
+    def _assert_no_json_constants(text: str, where: str):
+        """No bare NaN/Infinity JSON tokens (prose strings may mention 'NaN')."""
+        seen = []
+
+        def _const(tok):
+            seen.append(tok)
+            return 0.0
+
+        obj = json.loads(text, parse_constant=_const)
+        if seen:
+            raise AssertionError(f"{where}: bare JSON constants written: {sorted(set(seen))}")
+        pat = re.search(r":\s*(?:NaN|-?Infinity)\b", text)
+        if pat:
+            raise AssertionError(f"{where}: bare JSON constant token at {pat.group(0)!r}")
+
+        stack = [obj]
+        while stack:
+            v = stack.pop()
+            if isinstance(v, dict):
+                stack.extend(v.values())
+            elif isinstance(v, list):
+                stack.extend(v)
+            elif isinstance(v, float) and not np.isfinite(v):
+                raise AssertionError(f"{where}: non-finite number in parsed JSON: {v!r}")
+        return obj
+
+    def _run_chain(self, tdir: Path, n_periods: int, extra_env: dict | None = None):
+        raw = tdir / "raw"
+        art = tdir / "artifacts"
+        out = tdir / "outputs"
+        for d in (raw, art, out):
+            d.mkdir(parents=True, exist_ok=True)
+        periods = self._make_raw(raw, n_periods)
+        env = dict(os.environ)
+        env.update({
+            "SHRINE_RAW": str(raw),
+            "SHRINE_ARTIFACTS": str(art),
+            "SHRINE_OUTPUTS": str(out),
+            "SHRINE_BODY3D": "",
+            "PYARROW_NUM_THREADS": "2",
+        })
+        if extra_env:
+            env.update(extra_env)
+        driver = (
+            TestWindowsSafe.BLOCK_RESOURCE
+            + "\nimport runpy, sys\n"
+            "script = sys.argv[1]\n"
+            "sys.argv = [script, '--no-stamp']\n"
+            "runpy.run_path(script, run_name='__main__')\n"
+        )
+        for name in self.SCRIPTS:
+            script = REPO / "src" / name
+            r = subprocess.run([PY, "-c", driver, str(script)], cwd=str(REPO), env=env,
+                               capture_output=True, text=True, encoding="utf-8", timeout=self.TIMEOUT_S)
+            self.assertEqual(
+                r.returncode, 0,
+                f"{name} failed (n_periods={n_periods}): rc={r.returncode}\n"
+                f"--- stdout tail ---\n{r.stdout[-4000:]}\n"
+                f"--- stderr tail ---\n{r.stderr[-4000:]}")
+        return raw, art, out, periods
+
+    def _check_shape(self, n_periods: int):
+        tmp = tempfile.mkdtemp(prefix=f"shrine_e2e_{n_periods}p_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        tdir = Path(tmp)
+        repo_md = REPO / "feature_definitions.md"
+        repo_md_before = repo_md.read_bytes() if repo_md.is_file() else None
+
+        raw, art, out, periods = self._run_chain(tdir, n_periods)
+        n_clips = 4 * n_periods
+        n_reps = 2 * n_periods
+
+        # ---- artifacts ----
+        art_files = [
+            "clips.parquet", "reps.parquet", "players.parquet", "pose2d.parquet",
+            "pose3d.parquet", "pose2d_full.parquet", "boxes2d.parquet",
+            "clean_trajectories.parquet", "features.parquet", "outcomes.parquet",
+            "qc_report.json",
+        ]
+        for name in art_files:
+            p = art / name
+            self.assertTrue(p.is_file() and p.stat().st_size > 0,
+                            f"missing/empty artifact {p}")
+
+        # ---- outputs ----
+        out_files = [
+            "numbers.json", "audit_report.md", "q1_baseline.md", "q1_thresholds.csv",
+            "q1_curves.parquet", "feature_definitions.md",
+        ]
+        for name in out_files:
+            p = out / name
+            self.assertTrue(p.is_file() and p.stat().st_size > 0,
+                            f"missing/empty output {p}")
+
+        # ---- repo isolation ----
+        repo_md_after = repo_md.read_bytes() if repo_md.is_file() else None
+        self.assertEqual(repo_md_before, repo_md_after,
+                         "repo feature_definitions.md was modified by a temp-output run")
+
+        # ---- numbers.json ----
+        num_text = (out / "numbers.json").read_text(encoding="utf-8")
+        num = self._assert_no_json_constants(num_text, "numbers.json")
+        for key in ("meta", "label_mapping", "audit", "preprocess", "features", "q1_baseline"):
+            self.assertIn(key, num, f"numbers.json missing block {key!r}")
+
+        audit = num["audit"]
+        inv = audit["inventory"]
+        self.assertEqual(inv["n_periods"], n_periods)
+        self.assertEqual(inv["n_reps"], n_reps)
+        self.assertEqual(inv["n_clips"], n_clips)
+        self.assertEqual(inv["n_days_with_pose"], 1)
+        self.assertEqual(sorted(audit["periods"].keys()), sorted(periods))
+
+        recs = [r for r in audit["missingness"]["by_source_role_set_period_keypoint"]
+                if r["source"] == "2d_full"]
+        self.assertEqual({r["period"] for r in recs}, set(periods),
+                         "2d_full missingness records do not cover exactly the periods")
+        self.assertEqual(len(recs), 2 * 2 * n_periods * len(self.KP133))
+        self.assertEqual({r["set"] for r in recs}, {"A", "B"})
+        self.assertEqual(sorted(audit["keypoints"]["pose2d_full"]["names_in_order"]),
+                         sorted(self.KP133))
+
+        # ---- preprocess / features / q1 ----
+        pre = num["preprocess"]
+        sm = pre["smoothing"]
+        self.assertIn(sm["chosen_cutoff_hz"], [8, 12, 16])
+        self.assertLess(sm["chosen_cutoff_hz"], self.FPS / 2.0)
+        # 16 Hz is at/above Nyquist at 30 fps: skipped and reported, not clamped
+        self.assertEqual(sm.get("cutoffs_skipped_at_or_above_nyquist"), [16])
+        self.assertEqual(sm.get("cutoffs_tested_this_run"), [8, 12])
+
+        feats = num["features"]
+        self.assertEqual(feats["body3d_coverage"]["n_clips_total"], n_clips)
+        self.assertEqual(feats["body3d_coverage"]["n_clips_with_body3d"], 0)
+        self.assertEqual(feats["window_bins"]["n_clips_with_bins"], n_clips)
+        self.assertEqual(feats["anchor"]["n_metadata"], n_clips)
+
+        q1 = num["q1_baseline"]
+        self.assertFalse(q1["robustness"]["smoothing_16hz"]["applicable"])
+        self.assertIn("n_clips", q1["inputs"])
+        self.assertEqual(q1["inputs"]["n_clips"], n_clips)
+
+        # ---- markdown sanity ----
+        rep_md = (out / "audit_report.md").read_text(encoding="utf-8")
+        self.assertIn("Phase 0 audit report", rep_md)
+        self.assertIn(f"{n_periods} periods", rep_md)
+        fd_md = (out / "feature_definitions.md").read_text(encoding="utf-8")
+        self.assertIn(f"{n_clips}/{n_clips} clips", fd_md)
+
+    def test_six_periods(self):
+        self._check_shape(6)
+
+    def test_one_period(self):
+        self._check_shape(1)
+
+
+class TestNoHardcodedCardinality(unittest.TestCase):
+    """Static guards against hardcoded period/set/role/clip cardinalities in src/."""
+
+    BANNED_INTS = tuple(int(x) for x in ("143", "86", "114"))
+    DIRECTORIES = ("src", "tests")
+
+    @classmethod
+    def _sources(cls):
+        files = []
+        for d in cls.DIRECTORIES:
+            files.extend(sorted((REPO / d).glob("*.py")))
+        return files
+
+    def test_sources_present(self):
+        names = [p.name for p in self._sources()]
+        for expected in ("00_canonicalize.py", "01_audit.py", "02_preprocess.py",
+                         "03_features.py", "04_q1_baseline.py"):
+            self.assertIn(expected, names)
+
+    def test_no_banned_integer_literals(self):
+        """No 143 / 86 / 114 integer literals in executable code (docstrings/comments/prose ok)."""
+        hits = []
+        for path in self._sources():
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            doc_nodes = set()
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef,
+                                     ast.ClassDef)):
+                    body = getattr(node, "body", [])
+                    if (body and isinstance(body[0], ast.Expr)
+                            and isinstance(body[0].value, ast.Constant)
+                            and isinstance(body[0].value.value, str)):
+                        doc_nodes.add(id(body[0].value))
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Constant) and id(node) not in doc_nodes
+                        and isinstance(node.value, int) and not isinstance(node.value, bool)
+                        and node.value in self.BANNED_INTS):
+                    hits.append(f"{path.name}:{getattr(node, 'lineno', '?')}: {node.value}")
+        self.assertEqual(hits, [], "hardcoded cardinality literals in src: " + "; ".join(hits))
+
+    def test_no_hardcoded_cardinality_patterns(self):
+        """No range(12), floor-div by 6, mod 3, or hardcoded set-code mapping in 01."""
+        problems = []
+        for path in self._sources():
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                        and node.func.id == "range" and node.args:
+                    stop = node.args[0] if len(node.args) == 1 else (
+                        node.args[1] if len(node.args) >= 2 else None)
+                    if isinstance(stop, ast.Constant) and stop.value == 12:
+                        problems.append(f"{path.name}:{node.lineno}: range(...12...)")
+                if isinstance(node, ast.BinOp) and isinstance(node.right, ast.Constant):
+                    if isinstance(node.op, ast.FloorDiv) and node.right.value == 6:
+                        problems.append(f"{path.name}:{node.lineno}: // 6")
+                    if isinstance(node.op, ast.Mod) and node.right.value == 3:
+                        problems.append(f"{path.name}:{node.lineno}: % 3")
+        self.assertEqual(problems, [], "hardcoded cardinality patterns: " + "; ".join(problems))
+
+        audit_src = (REPO / "src" / "01_audit.py").read_text(encoding="utf-8")
+        self.assertIsNone(
+            re.search(r'\{\s*"A"\s*:\s*0\s*,\s*"B"\s*:\s*1\s*\}', audit_src),
+            "01_audit.py still contains the hardcoded {'A': 0, 'B': 1} set-code map")
+        self.assertIsNone(
+            re.search(r"for\s+s\s+in\s*\(\s*0\s*,\s*1\s*\)", audit_src),
+            "01_audit.py still loops `for s in (0, 1)`")
+        self.assertIsNone(
+            re.search(r'"A"\s+if\s+.+?\s+else\s+"B"', audit_src),
+            "01_audit.py still derives the set label as 'A' if ... else 'B'")
+        self.assertIsNone(
+            re.search(r'"(?:hands_all_42|left_hand_21|right_hand_21)"', audit_src),
+            "01_audit.py still hardcodes hand-group label counts")
+
+
+class TestEncodingSafety(unittest.TestCase):
+    """Every text read/write passes an explicit encoding (the Windows cp1252 crash class)."""
+
+    TEXT_IO_NAMES = {"read_text", "write_text", "read_csv", "to_csv", "read_json", "to_json",
+                     "open"}
+    # forces the child's default text encoding away from UTF-8; on Windows the same block
+    # leaves cp1252, on Linux PYTHONUTF8=0 + C locale yields ANSI_X3.4-1968
+    NON_UTF8_ENV = {
+        "LC_ALL": "C",
+        "LANG": "C",
+        "PYTHONUTF8": "0",
+        "PYTHONCOERCECLOCALE": "0",
+        "PYTHONIOENCODING": "ascii",
+    }
+
+    @staticmethod
+    def _sources():
+        """(label, source) for every src script, this test file, and notebook code cells."""
+        out = []
+        for p in sorted((REPO / "src").glob("*.py")):
+            out.append((str(p.relative_to(REPO)), p.read_text(encoding="utf-8")))
+        tp = REPO / "tests" / "test_checks.py"
+        out.append((str(tp.relative_to(REPO)), tp.read_text(encoding="utf-8")))
+        for nb in sorted((REPO / "notebooks").glob("*.ipynb")):
+            obj = json.loads(nb.read_text(encoding="utf-8"))
+            for i, cell in enumerate(obj.get("cells", [])):
+                if cell.get("cell_type") != "code":
+                    continue
+                out.append((f"{nb.relative_to(REPO)}:cell{i}",
+                            "".join(cell.get("source", []))))
+        return out
+
+    def test_text_io_has_explicit_encoding(self):
+        missing = []
+        for label, text in self._sources():
+            try:
+                tree = ast.parse(text, filename=label)
+            except SyntaxError as e:
+                self.fail(f"{label}: cannot parse source: {e}")
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func
+                if isinstance(fn, ast.Attribute):
+                    name = fn.attr
+                elif isinstance(fn, ast.Name):
+                    name = fn.id
+                else:
+                    continue
+                if name not in self.TEXT_IO_NAMES:
+                    continue
+                if any(kw.arg == "encoding" for kw in node.keywords):
+                    continue
+                if name == "open":
+                    mode = None
+                    if (len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
+                            and isinstance(node.args[1].value, str)):
+                        mode = node.args[1].value
+                    for kw in node.keywords:
+                        if (kw.arg == "mode" and isinstance(kw.value, ast.Constant)
+                                and isinstance(kw.value.value, str)):
+                            mode = kw.value.value
+                    if mode is not None and "b" in mode:
+                        continue
+                missing.append(f"{label}:{node.lineno}: {name}() without encoding=")
+        self.assertEqual(missing, [],
+                         "text I/O without explicit encoding: " + "; ".join(missing))
+
+    def test_pipeline_under_non_utf8_default_encoding(self):
+        env = dict(os.environ)
+        env.update(self.NON_UTF8_ENV)
+        probe = "import locale; print(locale.getpreferredencoding(False))"
+        r = subprocess.run([PY, "-c", probe], cwd=str(REPO), env=env,
+                           capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        pref = r.stdout.strip()
+        self.assertFalse(
+            pref.lower().startswith("utf"),
+            f"child default encoding is {pref!r}, not a non-UTF-8 codec; "
+            "the cp1252 failure path was not exercised")
+
+        e2e = TestEndToEndSyntheticPipeline()
+        tmp = tempfile.mkdtemp(prefix="shrine_e2e_nonutf8_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        raw, art, out, periods = e2e._run_chain(Path(tmp), 1, extra_env=self.NON_UTF8_ENV)
+
+        rep_path = out / "audit_report.md"
+        self.assertTrue(rep_path.is_file(), f"missing {rep_path}")
+        rep_bytes = rep_path.read_bytes()
+        self.assertIn(b"\xe2\x88\x88", rep_bytes,
+                      "audit_report.md does not contain UTF-8 U+2208 (\\u2208)")
+        rep_text = rep_bytes.decode("utf-8")
+        self.assertIn("\u2208", rep_text)
+        num = json.loads((out / "numbers.json").read_text(encoding="utf-8"))
+        self.assertIn("audit", num)
+        self.assertIn("q1_baseline", num)
+
+
+class TestIdentitySwapProxySets(unittest.TestCase):
+    """identity_swap_proxy must bucket every evaluated clip, including unmapped sets."""
+
+    def test_unknown_set_bucket_keeps_every_frame(self):
+        tmp = tempfile.mkdtemp(prefix="shrine_idswap_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {**os.environ, "SHRINE_RAW": tmp, "SHRINE_ARTIFACTS": tmp, "SHRINE_OUTPUTS": tmp}
+        body = r"""
+import json, runpy, sys
+import numpy as np
+import pandas as pd
+ns = runpy.run_path(sys.argv[1], run_name="not_main")
+rows = []
+for cid in ("c1", "c2"):
+    for player in ("offense", "defense"):
+        for f in range(3):
+            rows.append({"clip_id": cid, "player": player, "frame_idx": f})
+base = pd.DataFrame(rows)
+mx = np.where(base["player"] == "offense", 100.0, 300.0)
+my = np.full(len(base), 100.0)
+res = ns["identity_swap_proxy"](base, mx, my, {"c1": "A"})
+print("RESULT " + json.dumps({
+    "n_frames_evaluated": res["n_frames_evaluated"],
+    "n_clips_evaluated": res["n_clips_evaluated"],
+    "bucket_frames": {k: v["n_frames"] for k, v in res["counts_by_set"].items()},
+}))
+"""
+        r = subprocess.run([PY, "-c", body, str(REPO / "src" / "01_audit.py")], cwd=str(REPO),
+                           env=env, capture_output=True, text=True, encoding="utf-8", timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        line = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")][-1]
+        payload = json.loads(line[len("RESULT "):])
+        buckets = payload["bucket_frames"]
+        self.assertEqual(payload["n_frames_evaluated"], 6)
+        self.assertEqual(payload["n_clips_evaluated"], 2)
+        self.assertIn("A", buckets)
+        self.assertIn("unknown", buckets)
+        self.assertEqual(sum(buckets.values()), payload["n_frames_evaluated"])
+        self.assertEqual(buckets["A"], 3)
+        self.assertEqual(buckets["unknown"], 3)
 
 
 if __name__ == "__main__":

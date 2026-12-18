@@ -73,8 +73,8 @@ def discover_raw():
     if not periods:
         raise SystemExit(f"no pose2d parquet files in {pose2d_dir}")
 
-    clips_all = pd.read_csv(RAW / "clips.csv")
-    reps_all = pd.read_csv(RAW / "reps.csv")
+    clips_all = pd.read_csv(RAW / "clips.csv", encoding="utf-8")
+    reps_all = pd.read_csv(RAW / "reps.csv", encoding="utf-8")
     missing_cols = [
         c
         for c in [
@@ -92,8 +92,8 @@ def discover_raw():
     reps = reps_all[reps_all.rep_id.isin(clips.rep_id)].copy()
     reps = reps.sort_values("rep_id").reset_index(drop=True)
 
-    keypoints = pd.read_csv(RAW / "keypoints.csv").sort_values("index").reset_index(drop=True)
-    joints3d = pd.read_csv(RAW / "joints3d.csv")
+    keypoints = pd.read_csv(RAW / "keypoints.csv", encoding="utf-8").sort_values("index").reset_index(drop=True)
+    joints3d = pd.read_csv(RAW / "joints3d.csv", encoding="utf-8")
 
     log(
         f"[discover] periods with pose: {len(periods)} -> "
@@ -131,7 +131,7 @@ def identity_from_jerseys(clips: pd.DataFrame, reps: pd.DataFrame, jerseys: pd.D
             val = np.nan
         clip_jersey[(row.clip_id, row.player)] = val
 
-    charting = pd.read_csv(RAW / "charting.csv")
+    charting = pd.read_csv(RAW / "charting.csv", encoding="utf-8")
     for c in ["rep_id", "side", "position", "jersey", "outcome"]:
         if c not in charting.columns:
             raise SystemExit(f"charting.csv missing required column: {c}")
@@ -722,7 +722,7 @@ def main():
     kp23 = pose2d_keypoints(keypoints)
     kp133 = keypoints["name"].tolist()
 
-    jerseys = pd.read_csv(RAW / "jerseys.csv")
+    jerseys = pd.read_csv(RAW / "jerseys.csv", encoding="utf-8")
     for c in ["clip_id", "player", "jersey"]:
         if c not in jerseys.columns:
             raise SystemExit(f"jerseys.csv missing required column: {c}")

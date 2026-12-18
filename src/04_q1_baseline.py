@@ -2003,7 +2003,7 @@ def write_md(path, obj):
                 "outputs/q1_baseline_proxy.png", "outputs/numbers.json (block q1_baseline)"):
         a(f"- `{rel}`")
     a("")
-    path.write_text("\n".join(L), encoding="utf-8")
+    path.write_text("\n".join(L), encoding="utf-8", newline="\n")
 
 
 # --------------------------------------------------------------------------------------
@@ -2612,7 +2612,7 @@ def _cutoff_hz():
     qc_path = ART / "qc_report.json"
     if qc_path.is_file():
         try:
-            qc = json.loads(qc_path.read_text())
+            qc = json.loads(qc_path.read_text(encoding="utf-8"))
             return float(qc["preprocess"]["smoothing"]["chosen_cutoff_hz"])
         except Exception:
             pass
@@ -2649,9 +2649,20 @@ def run_robustness(reps, clips, b3d_root, b3d_names, cutoff_hz, base_frames):
     """All robustness variants -> the numbers.json["robustness"] block."""
     t0 = time.time()
     clean_path = ART / "clean_trajectories.parquet"
+    # A smoothing cutoff at/above Nyquist (fps_min/2) is undefined for a digital Butterworth:
+    # such a variant is reported as not applicable (with fps_min and Nyquist) and not run.
+    fps_min = float(clips["fps"].min()) if len(clips) else float("nan")
+    nyquist = fps_min / 2.0
+    variant_cutoffs = {"smoothing_8hz": 8.0, "smoothing_16hz": 16.0}
+    not_testable = [v for v in VARIANT_NAMES
+                    if v in variant_cutoffs and not (variant_cutoffs[v] < nyquist)]
+    if not_testable:
+        log(f"[04] robustness variants not testable at fps_min/2 = {nyquist:.4f} Hz "
+            f"(fps_min={fps_min:.4f}): {not_testable}")
+    run_variants = [v for v in VARIANT_NAMES if v not in not_testable]
     rows_by_variant, jit_by_block, info = _recompute_frames(
-        VARIANT_NAMES, None, clean_path, clips, b3d_root, b3d_names, cutoff_hz, with_jitter=True)
-    log(f"[04] robustness: recomputed {len(VARIANT_NAMES)} variants from source in "
+        run_variants, None, clean_path, clips, b3d_root, b3d_names, cutoff_hz, with_jitter=True)
+    log(f"[04] robustness: recomputed {len(run_variants)} variants from source in "
         f"{time.time() - t0:.1f}s (clips {len(info['meta'])}, body3d "
         f"{info['counters']['n_clips_body3d']}); J_b3d={info['J_b3d']} J_n3d={info['J_n3d']}")
     counters = info["counters"]
@@ -2675,6 +2686,13 @@ def run_robustness(reps, clips, b3d_root, b3d_names, cutoff_hz, base_frames):
     }
     rob = {}
     for v in VARIANT_NAMES:
+        if v in not_testable:
+            note = (f"smoothing cutoff {variant_cutoffs[v]:.0f} Hz is at/above the Nyquist "
+                    f"frequency fps_min/2 = {nyquist:.4f} Hz (fps_min = {fps_min:.4f}): a digital "
+                    "Butterworth filter is undefined there, so this variant was not run")
+            rob[v] = {"applicable": False, "note": note,
+                      "block": {b: {"applicable": False, "note": note} for b in BLOCKS}}
+            continue
         entry = {"applicable": True, "note": notes_common[v], "block": {}}
         if v == "jitter_noise":
             entry.update({"sigma_b3d": info["sigma_b3d"], "sigma_n3d": info["sigma_n3d"],
@@ -2765,7 +2783,7 @@ def main():
     cutoff_source = None
     if qc_path.is_file():
         try:
-            qc = json.loads(qc_path.read_text())
+            qc = json.loads(qc_path.read_text(encoding="utf-8"))
             cutoff_hz = float(qc["preprocess"]["smoothing"]["chosen_cutoff_hz"])
             cutoff_source = "qc_report.json:preprocess.smoothing.chosen_cutoff_hz"
         except Exception as exc:
@@ -2896,7 +2914,7 @@ def main():
 
     try:
         git_commit = subprocess.check_output(
-            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True,
+            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True, encoding="utf-8",
             stderr=subprocess.DEVNULL).strip()
     except Exception:
         git_commit = None
@@ -3118,7 +3136,7 @@ def main():
     existing = {}
     if num_path.exists():
         try:
-            existing = json.loads(num_path.read_text())
+            existing = json.loads(num_path.read_text(encoding="utf-8"))
         except Exception as exc:
             log(f"[04] outputs/numbers.json at {num_path} could not be read ({exc}); "
                 f"writing the q1_baseline block only")
@@ -3131,7 +3149,7 @@ def main():
     new_obj = dict(existing)
     new_obj["q1_baseline"] = obj
     num_path.parent.mkdir(parents=True, exist_ok=True)
-    num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n")
+    num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     log(f"[write] {num_path} (keys: {sorted(new_obj.keys())})")
 
     log(f"[04] thresholds rows {len(thr_rows)}; rows b3d {len(rows_by_block['b3d'])} "

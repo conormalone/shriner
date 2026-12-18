@@ -137,8 +137,23 @@ _BA_CACHE: dict = {}
 def design(cutoff_hz: float, fps: float):
     key = (float(cutoff_hz), float(fps))
     if key not in _BA_CACHE:
-        _BA_CACHE[key] = butter(4, float(cutoff_hz) / (float(fps) / 2.0), btype="low")
+        wn = float(cutoff_hz) / (float(fps) / 2.0)
+        if not 0.0 < wn < 1.0:
+            raise ValueError(
+                f"smoothing cutoff {cutoff_hz} Hz is not below the Nyquist frequency "
+                f"fps/2 = {float(fps) / 2.0:.4f} Hz (fps={fps}); choose a lower cutoff")
+        _BA_CACHE[key] = butter(4, wn, btype="low")
     return _BA_CACHE[key]
+
+
+def testable_cutoffs(fps: float, cutoffs=CUTOFFS_TESTED):
+    """Cutoffs strictly below the Nyquist frequency (fps/2) for every clip.
+
+    A digital Butterworth is undefined at or above Nyquist, so any tested cutoff
+    >= fps/2 is skipped and reported rather than silently clamped.
+    """
+    nyq = float(fps) / 2.0
+    return [c for c in cutoffs if float(c) < nyq]
 
 
 def smooth_series(y: np.ndarray, cutoff_hz: float, fps: float):
@@ -211,11 +226,11 @@ def load_small():
     clips = clips.sort_values("clip_id").reset_index(drop=True)
     reps = pd.read_parquet(ART / "reps.parquet")
     reps["rep_id"] = reps["rep_id"].astype(str)
-    keypoints = pd.read_csv(RAW / "keypoints.csv")
+    keypoints = pd.read_csv(RAW / "keypoints.csv", encoding="utf-8")
     kp2d = keypoints[keypoints["body_and_feet"] == 1].sort_values("index")["name"].astype(str).tolist()
     if len(kp2d) != 23:
         raise SystemExit(f"expected 23 2D body_and_feet keypoints, found {len(kp2d)}")
-    joints3d = pd.read_csv(RAW / "joints3d.csv")
+    joints3d = pd.read_csv(RAW / "joints3d.csv", encoding="utf-8")
     kp3d = joints3d["name"].astype(str).tolist()
     if len(kp3d) != 26:
         raise SystemExit(f"expected 26 3D joints, found {len(kp3d)}")
@@ -337,8 +352,10 @@ def second_diff_rms(coords, valid):
 # --------------------------------------------------------------------------------------
 # Pass A accumulators
 # --------------------------------------------------------------------------------------
-def new_accumulator():
+def new_accumulator(tested=None):
+    tested = list(CUTOFFS_TESTED if tested is None else tested)
     return {
+        "tested": tested,
         "n_frames": 0, "n_observed": 0, "n_interpolated": 0,
         "gap_le3": 0, "gap_gt3": 0, "gap_max": 0,
         "flag2_frames": 0, "flag2_refilled": 0, "flag2_lost": 0,
@@ -350,7 +367,7 @@ def new_accumulator():
         "bone_reps_any": set(),
         "bone_reps_role": {"OL": set(), "DL": set()},
         "smooth": {c: {"ret_contact": [], "shift": [], "jitter": [], "ret_whole": [],
-                       "n_excluded": 0} for c in CUTOFFS_TESTED},
+                       "n_excluded": 0} for c in tested},
     }
 
 
@@ -480,7 +497,7 @@ def pass_a_clip(src, c, clip_kp, kp_index, cutoff_conf, acc):
             idx_all = np.flatnonzero(np.isfinite(v_raw))
             peak_raw_whole = float(np.nanmax(v_raw[idx_all])) if idx_all.size else None
             rms_raw = second_diff_rms(coords_raw, vp)
-            for cutoff in CUTOFFS_TESTED:
+            for cutoff in acc["tested"]:
                 sm = []
                 for arr in coords_raw:
                     s, _ = smooth_series(arr, cutoff, fps)
@@ -508,7 +525,7 @@ def pass_a_clip(src, c, clip_kp, kp_index, cutoff_conf, acc):
 
 def summarise_smoothing(src, acc):
     out = {}
-    for cutoff in CUTOFFS_TESTED:
+    for cutoff in acc["tested"]:
         d = acc["smooth"][cutoff]
         ret = np.asarray(d["ret_contact"], dtype=np.float64)
         shift = np.asarray(d["shift"], dtype=np.float64)
@@ -701,15 +718,28 @@ def main():
     cutoffs = {"2d": conf_blocks["2d"]["cutoff"], "3d": conf_blocks["3d"]["cutoff"]}
     log(f"[02] cutoffs 2d={cutoffs['2d']:.6f} 3d={cutoffs['3d']:.6f}")
 
+    # ---------------- tested cutoffs (below Nyquist for every clip) ----------------
+    fps_min = float(clips["fps"].min()) if len(clips) else float("nan")
+    tested = testable_cutoffs(fps_min)
+    skipped = [int(c) for c in CUTOFFS_TESTED if c not in tested]
+    if not tested:
+        raise SystemExit(
+            f"no tested smoothing cutoff {CUTOFFS_TESTED} is below the Nyquist frequency "
+            f"fps_min/2 = {fps_min / 2.0:.4f} Hz (fps_min={fps_min:.4f}); a digital low-pass "
+            "filter cannot be designed for this data"
+        )
+    if skipped:
+        log(f"[02] cutoffs skipped at/above Nyquist ({fps_min / 2.0:.4f} Hz at fps_min={fps_min:.4f}): {skipped}")
+
     # ---------------- Pass A: counts, interpolation, bone length, drops, cutoff table ----------------
-    acc = {"2d": new_accumulator(), "3d": new_accumulator()}
+    acc = {"2d": new_accumulator(tested), "3d": new_accumulator(tested)}
     for src in ("2d", "3d"):
         for _, c in clips.iterrows():
             pass_a_clip(src, c, clip_kp[src], kp_index[src], cutoffs[src], acc[src])
         log(f"[02] pass A {src} done (elapsed {time.time() - t0:.1f}s, rss {rss_str()} MB)")
         gc.collect()
 
-    smooth_table = {"8": {}, "12": {}, "16": {}}
+    smooth_table = {str(c): {} for c in tested}
     for src in ("2d", "3d"):
         ts = summarise_smoothing(src, acc[src])
         for k in smooth_table:
@@ -717,13 +747,13 @@ def main():
     passes = {k: {"2d": smooth_table[k]["2d"]["passes"], "3d": smooth_table[k]["3d"]["passes"]}
               for k in smooth_table}
     chosen = None
-    for cc in CUTOFFS_TESTED:
+    for cc in tested:
         if passes[str(cc)]["2d"] and passes[str(cc)]["3d"]:
             chosen = cc
             break
     selection_failed = chosen is None
     if chosen is None:
-        chosen = CUTOFFS_TESTED[-1]
+        chosen = tested[-1]
     log(f"[02] passes={passes} chosen={chosen} selection_failed={selection_failed}")
 
     fps_ref = float(clips["fps"].iloc[0])
@@ -916,6 +946,14 @@ def main():
         "min_frames_to_filter": MIN_FRAMES_TO_FILTER,
         "selection_failed": bool(selection_failed),
     }
+    if skipped:
+        smoothing_block["cutoffs_tested_this_run"] = [int(c) for c in tested]
+        smoothing_block["cutoffs_skipped_at_or_above_nyquist"] = skipped
+        smoothing_block["fps_min"] = fps_min
+        smoothing_block["selection_rule"] = (
+            SELECTION_RULE + f"; cutoffs >= fps_min/2 ({fps_min / 2.0:.4f} Hz) not testable: "
+            f"skipped {skipped}"
+        )
 
     definition = {
         "frame_grid": (
@@ -990,8 +1028,10 @@ def main():
          f"firing={sum(bone_block['3d']['measures'][m]['n_series_firing'] for m in BONE_MEASURES)} "
          "(denominator: the four measures x clip x player series with >= 1 observed frame); "
          "applied_as_gate=false for both sources."),
-        (f"Smoothing: chosen cutoff {chosen} Hz from tested {CUTOFFS_TESTED} (passes both floors: "
-         f"2d median retention >= {FLOOR_2D}, 3d >= {FLOOR_3D}); "
+        (f"Smoothing: chosen cutoff {chosen} Hz from tested {tested} (passes both floors: "
+         f"2d median retention >= {FLOOR_2D}, 3d >= {FLOOR_3D})"
+         + (f"; cutoffs {skipped} >= fps_min/2 = {fps_min / 2.0:.4f} Hz skipped as not testable"
+            if skipped else "") + "; "
          f"n_series_skipped_short 2d={skip_counter['2d'][0]}, 3d={skip_counter['3d'][0]} coordinate "
          "series (x,y for 2d; x,y,z for 3d) with < 16 finite frames out of "
          f"2d {2*len(clips)*2*len(kp2d)} + {3*len(clips)*2*len(kp3d)} possible coordinate series; lookahead {la_s:.4f} s "
@@ -1026,7 +1066,7 @@ def main():
     git_commit = None
     try:
         git_commit = subprocess.check_output(
-            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True, encoding="utf-8", stderr=subprocess.DEVNULL).strip()
     except Exception:
         git_commit = None
     meta = {
@@ -1037,19 +1077,19 @@ def main():
     }
     qc = {"meta": meta, "preprocess": preprocess}
     qc_path = ART / "qc_report.json"
-    qc_path.write_text(json.dumps(qc, indent=1, allow_nan=False) + "\n")
+    qc_path.write_text(json.dumps(qc, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     log(f"[write] {qc_path} ({qc_path.stat().st_size / 1e3:.0f} kB)")
 
     num_path = OUT / "numbers.json"
     existing = {}
     if num_path.exists():
         try:
-            existing = json.loads(num_path.read_text())
+            existing = json.loads(num_path.read_text(encoding="utf-8"))
         except Exception:
             existing = {}
     new_obj = dict(existing)
     new_obj["preprocess"] = preprocess
-    num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n")
+    num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     log(f"[write] {num_path}")
 
     log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB")

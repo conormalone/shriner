@@ -170,11 +170,11 @@ def load_small():
     clips = pd.read_parquet(ART / "clips.parquet")
     reps = pd.read_parquet(ART / "reps.parquet")
     players = pd.read_parquet(ART / "players.parquet")
-    keypoints = pd.read_csv(RAW / "keypoints.csv").sort_values("index").reset_index(drop=True)
-    joints3d = pd.read_csv(RAW / "joints3d.csv")
-    charting = pd.read_csv(RAW / "charting.csv")
-    grades = pd.read_csv(RAW / "grades.csv")
-    jerseys = pd.read_csv(RAW / "jerseys.csv")
+    keypoints = pd.read_csv(RAW / "keypoints.csv", encoding="utf-8").sort_values("index").reset_index(drop=True)
+    joints3d = pd.read_csv(RAW / "joints3d.csv", encoding="utf-8")
+    charting = pd.read_csv(RAW / "charting.csv", encoding="utf-8")
+    grades = pd.read_csv(RAW / "grades.csv", encoding="utf-8")
+    jerseys = pd.read_csv(RAW / "jerseys.csv", encoding="utf-8")
     clips["clip_id"] = clips["clip_id"].astype(str)
     reps["rep_id"] = reps["rep_id"].astype(str)
     reps["period"] = reps["period"].astype(str)
@@ -266,6 +266,12 @@ def block_inventory(clips, reps, players, keypoints, joints3d):
 # --------------------------------------------------------------------------------------
 def block_periods(clips, reps):
     out = {}
+    days = sorted({str(p).split("_")[0] for p in clips.period.astype(str).unique()})
+    if len(days) == 1:
+        ts_note = f"no wall-clock timestamps in clips.csv; only date ({days[0]}) exists"
+    else:
+        ts_note = ("no wall-clock timestamps in clips.csv; only dates ("
+                   + ", ".join(days) + ") exist")
     for period in sorted(clips.period.astype(str).unique()):
         c = clips[clips.period == period]
         r = reps[reps.period == period]
@@ -299,7 +305,7 @@ def block_periods(clips, reps):
                 "rep_end_frame": int(c.rep_end_frame.isna().sum()),
             },
             "timestamps": None,
-            "timestamps_note": "no wall-clock timestamps in clips.csv; only date (2026-01-25) exists",
+            "timestamps_note": ts_note,
         }
     return out
 
@@ -1115,45 +1121,59 @@ def identity_swap_proxy(base, mx, my, set_map):
     piv = piv.dropna(subset=need)
     n_frames_total = int(len(piv))
     per_clip = []
-    counts_by_set = {"A": {"n_frames": 0, "n_suspect": 0, "n_jump": 0, "n_cross": 0, "n_clips_with_any": 0},
-                     "B": {"n_frames": 0, "n_suspect": 0, "n_jump": 0, "n_cross": 0, "n_clips_with_any": 0}}
+    known_sets = {str(v) for v in set_map.values() if v is not None}
     for clip_id, g in piv.groupby(level=0, sort=True):
         g = g.droplevel(0).sort_index()
         frames = g.index.to_numpy()
-        if len(frames) < 2:
-            continue
-        ax = g[("mx", "offense")].to_numpy(); ay = g[("my", "offense")].to_numpy()
-        bx = g[("mx", "defense")].to_numpy(); by = g[("my", "defense")].to_numpy()
-        consec = np.diff(frames) == 1
-        joff = np.sqrt(np.diff(ax) ** 2 + np.diff(ay) ** 2)
-        jdef = np.sqrt(np.diff(bx) ** 2 + np.diff(by) ** 2)
-        jump = ((joff > 100.0) | (jdef > 100.0)) & consec
-        # crossing proxy: x-order flips while shoulder-midpoint distance < 150 px
-        sep_x = ax - bx
-        # use separation at previous frame
-        dist = np.sqrt((ax - bx) ** 2 + (ay - by) ** 2)
-        cross = (sep_x[1:] * sep_x[:-1] < 0) & (dist[1:] < 150.0) & consec
-        suspect = jump | cross
+        n_frames_clip = int(len(frames))
+        if n_frames_clip >= 2:
+            ax = g[("mx", "offense")].to_numpy(); ay = g[("my", "offense")].to_numpy()
+            bx = g[("mx", "defense")].to_numpy(); by = g[("my", "defense")].to_numpy()
+            consec = np.diff(frames) == 1
+            joff = np.sqrt(np.diff(ax) ** 2 + np.diff(ay) ** 2)
+            jdef = np.sqrt(np.diff(bx) ** 2 + np.diff(by) ** 2)
+            jump = ((joff > 100.0) | (jdef > 100.0)) & consec
+            # crossing proxy: x-order flips while shoulder-midpoint distance < 150 px
+            sep_x = ax - bx
+            # use separation at previous frame
+            dist = np.sqrt((ax - bx) ** 2 + (ay - by) ** 2)
+            cross = (sep_x[1:] * sep_x[:-1] < 0) & (dist[1:] < 150.0) & consec
+            suspect = jump | cross
+            n_suspect = int(suspect.sum())
+            n_jump = int(jump.sum())
+            n_cross = int(cross.sum())
+        else:
+            n_suspect = 0
+            n_jump = 0
+            n_cross = 0
         s = set_map.get(clip_id, None)
         rec = {
             "clip_id": clip_id,
             "set": s,
-            "n_frames": int(len(frames)),
-            "n_suspect_frames": int(suspect.sum()),
-            "n_jump_frames": int(jump.sum()),
-            "n_cross_frames": int(cross.sum()),
-            "share_suspect_frames": share(int(suspect.sum()), int(len(frames))),
+            "n_frames": n_frames_clip,
+            "n_suspect_frames": n_suspect,
+            "n_jump_frames": n_jump,
+            "n_cross_frames": n_cross,
+            "share_suspect_frames": share(n_suspect, n_frames_clip),
         }
         per_clip.append(rec)
-        if s in counts_by_set:
-            counts_by_set[s]["n_frames"] += int(len(frames))
-            counts_by_set[s]["n_suspect"] += int(suspect.sum())
-            counts_by_set[s]["n_jump"] += int(jump.sum())
-            counts_by_set[s]["n_cross"] += int(cross.sum())
-            counts_by_set[s]["n_clips_with_any"] += int(suspect.sum() > 0)
+
+    # aggregate from per_clip so every evaluated clip lands in exactly one bucket:
+    # the set label when it is known, else "unknown" (never silently dropped)
+    counts_by_set = {}
+    for r in per_clip:
+        s = r["set"]
+        key = str(s) if (s is not None and str(s) in known_sets) else "unknown"
+        b = counts_by_set.setdefault(key, {"n_frames": 0, "n_suspect": 0, "n_jump": 0,
+                                           "n_cross": 0, "n_clips_with_any": 0, "n_clips": 0})
+        b["n_frames"] += int(r["n_frames"])
+        b["n_suspect"] += int(r["n_suspect_frames"])
+        b["n_jump"] += int(r["n_jump_frames"])
+        b["n_cross"] += int(r["n_cross_frames"])
+        b["n_clips_with_any"] += int(r["n_suspect_frames"] > 0)
+        b["n_clips"] += 1
+    counts_by_set = {k: counts_by_set[k] for k in sorted(counts_by_set)}
     per_clip_sorted = sorted(per_clip, key=lambda r: (-r["n_suspect_frames"], r["clip_id"]))
-    for s in counts_by_set:
-        counts_by_set[s]["n_clips"] = sum(1 for r in per_clip if r["set"] == s)
     n_clips_any = sum(1 for r in per_clip if r["n_suspect_frames"] > 0)
     return {
         "status": "PROXY [CHECK] - no ground-truth identity in the release",
@@ -1451,12 +1471,14 @@ def audit_pose2d_full(clips, keypoints, maps):
     right_hand_idx = np.array([i for i, k in enumerate(names) if k.startswith("right_hand")])
 
     clips_idx = clips.set_index("clip_id")
-    set_code_map = {"A": 0, "B": 1}
+    # set labels in sorted order, derived from the data (no fixed A/B assumption)
+    sets = sorted(clips["set"].astype(str).unique().tolist())
+    set_code_map = {s: i for i, s in enumerate(sets)}
     periods = sorted(clips.period.astype(str).unique())
     per_code_map = {p: i for i, p in enumerate(periods)}
-    # group index = role-major, then set, then period-minor (so 3 periods -> gi 0..11)
+    # group index = role-major, then set, then period-minor (gi runs 0..n_groups-1)
     n_roles = 2
-    n_sets = len(set_code_map)
+    n_sets = len(sets)
     n_periods = len(periods)
     n_groups = n_roles * n_sets * n_periods
     clip_set = {c: set_code_map[str(s)] for c, s in clips_idx["set"].items()}
@@ -1477,7 +1499,7 @@ def audit_pose2d_full(clips, keypoints, maps):
     win_metrics = {}
     for wname in ("contact", "before", "pm025"):
         for role in (0, 1):
-            for s in (0, 1):
+            for s in range(n_sets):
                 win_metrics[(wname, role, s)] = {
                     "n_frames": 0,
                     "nanx": np.zeros(n_kp), "nany": np.zeros(n_kp), "nanxy": np.zeros(n_kp),
@@ -1523,12 +1545,12 @@ def audit_pose2d_full(clips, keypoints, maps):
         kp_usable05 += u05.sum(0); kp_usable065 += u065.sum(0)
 
         cids = np.array([str(c) for c in cid_fr])
-        sets = np.array([clip_set[c] for c in cids], dtype=np.int32)
+        sets_fr = np.array([clip_set[c] for c in cids], dtype=np.int32)
         pers = np.array([clip_per[c] for c in cids], dtype=np.int32)
         roles = np.array([0 if str(p) == "offense" else 1 for p in pl_fr], dtype=np.int32)
-        frame_sets.append(sets.astype(np.uint8))
+        frame_sets.append(sets_fr.astype(np.uint8))
         frame_roles.append(roles.astype(np.uint8))
-        g = roles * (n_sets * n_periods) + sets * n_periods + pers
+        g = roles * (n_sets * n_periods) + sets_fr * n_periods + pers
         for gi in np.unique(g):
             m = g == gi
             grp_n[gi] += int(m.sum())
@@ -1557,8 +1579,8 @@ def audit_pose2d_full(clips, keypoints, maps):
             if not wm.any():
                 continue
             for role in (0, 1):
-                for s in (0, 1):
-                    sel = wm & (roles == role) & (sets == s)
+                for s in range(n_sets):
+                    sel = wm & (roles == role) & (sets_fr == s)
                     if not sel.any():
                         continue
                     acc = win_metrics[(wname, role, s)]
@@ -1581,8 +1603,7 @@ def audit_pose2d_full(clips, keypoints, maps):
     all_sets = np.repeat(np.concatenate(frame_sets), n_kp)
     all_roles = np.repeat(np.concatenate(frame_roles), n_kp)
     conf_by_set = {
-        "A": conf_stats(conf_all[all_sets == 0]),
-        "B": conf_stats(conf_all[all_sets == 1]),
+        s: conf_stats(conf_all[all_sets == set_code_map[s]]) for s in sets
     }
     conf_by_role = {
         "OL": conf_stats(conf_all[all_roles == 0]),
@@ -1600,7 +1621,7 @@ def audit_pose2d_full(clips, keypoints, maps):
         set_c = rem // n_periods
         per_c = rem % n_periods
         role = "OL" if role_c == 0 else "DL"
-        s = "A" if set_c == 0 else "B"
+        s = sets[set_c]
         period = periods[per_c]
         nf = int(grp_n[gi])
         for j, kp in enumerate(names):
@@ -1653,10 +1674,10 @@ def audit_pose2d_full(clips, keypoints, maps):
         if acc["n_frames"] == 0:
             continue
         role = "OL" if role_c == 0 else "DL"
-        s = "A" if set_c == 0 else "B"
-        hand_recs.append(win_rec(acc, hand_idx, "hands_all_42", wname, role, s))
-        hand_recs.append(win_rec(acc, left_hand_idx, "left_hand_21", wname, role, s))
-        hand_recs.append(win_rec(acc, right_hand_idx, "right_hand_21", wname, role, s))
+        s = sets[set_c]
+        hand_recs.append(win_rec(acc, hand_idx, f"hands_all_{len(hand_idx)}", wname, role, s))
+        hand_recs.append(win_rec(acc, left_hand_idx, f"left_hand_{len(left_hand_idx)}", wname, role, s))
+        hand_recs.append(win_rec(acc, right_hand_idx, f"right_hand_{len(right_hand_idx)}", wname, role, s))
         for hk in ("left_hand_root", "right_hand_root"):
             j = hand_root_idx[hk]
             hand_recs.append(win_rec(acc, np.array([j]), hk, wname, role, s))
@@ -1832,7 +1853,7 @@ def block_masks(clips):
             pd.Series([f"{clip_period.get(c)}|{clip_camera.get(c)}" for c in ez_in]).value_counts().sort_index().items()
         },
         "queries": vc(pd.Series(ez_queries)),
-        "note": "end_zone masks exist for 64/143 day clips; README: drills at/near the goal line (10-yard end zone gives scale where few yard lines are visible)",
+        "note": f"end_zone masks exist for {len(ez_in)}/{len(clip_ids)} day clips; README: drills at/near the goal line (10-yard end zone gives scale where few yard lines are visible)",
     }
 
     # ---------- jersey numbers ----------
@@ -1856,7 +1877,7 @@ def block_masks(clips):
         "n_masks_total_day": int(jn_total_masks),
         "n_mask_frames_total_day": int(jn_total_frames),
         "score_stats": qstats(jn_scores_arr),
-        "note": "README: 5,865,900 masks across all years; day count above is for the 143 canonical clips only. Masks say where a number is, not what it reads.",
+        "note": f"README: 5,865,900 masks across all years; day count above is for the {len(clip_ids)} canonical clips only. Masks say where a number is, not what it reads.",
     }
     return out
 
@@ -2003,11 +2024,14 @@ def build_report(audit, meta):
         f"UTC {meta['generated_at_utc']}). All numbers below are keys in `outputs/numbers.json` under `audit.*`."
     )
     L.append("")
+    set_scope = " / ".join(
+        f"{inv['n_clips_by_set'][s]} set {s}" for s in sorted(inv["n_clips_by_set"])
+    )
     L.append(
         f"**Scope.** {inv['n_days_with_pose']} day(s) with pose ({', '.join(inv['days_with_pose'])}), "
         f"{inv['n_periods']} periods, {inv['n_reps']} reps, {inv['n_clips']} clips, "
         f"{inv['n_unique_player_ids_resolved']} resolved player IDs. "
-        f"Clipped data: {inv['n_clips_by_set'].get('A', 0)} set A / {inv['n_clips_by_set'].get('B', 0)} set B; "
+        f"Clipped data: {set_scope}; "
         f"cameras {inv['n_clips_by_camera']}."
     )
     L.append("")
@@ -2034,7 +2058,12 @@ def build_report(audit, meta):
             f"{d['n_frames_pose_total']} | {d['missing']['contact_frame']} |"
         )
     L.append("")
-    L.append("- No wall-clock timestamps exist in `clips.csv`; only date 2026-01-25. Frame/time ranges per period are in `audit.periods.<period>`.")
+    days_txt = ", ".join(inv["days_with_pose"])
+    L.append(
+        f"- No wall-clock timestamps exist in `clips.csv`; only "
+        f"{'date' if len(inv['days_with_pose']) == 1 else 'dates'} {days_txt}. "
+        "Frame/time ranges per period are in `audit.periods.<period>`."
+    )
     L.append("")
 
     # 3 Players
@@ -2352,8 +2381,9 @@ def build_qc_notes(audit):
         "Multi-year questions (player in >1 year, leave-one-year-out) are N/A on this release."
     )
     twin = [p for p, d in per.items() if len(d["cameras"]) > 1]
+    cams_txt = " and ".join(sorted(inv["n_clips_by_camera"]))
     notes.append(
-        f"Periods with two cameras: {twin} ({len(twin)}/{inv['n_periods']}); cameras are EZ and EZ2 only and the two clips of a rep are not synchronised (align via rep_start_frame)."
+        f"Periods with two cameras: {twin} ({len(twin)}/{inv['n_periods']}); cameras are {cams_txt} only and the two clips of a rep are not synchronised (align via rep_start_frame)."
     )
     notes.append(
         f"Set B share: {inv['n_clips_by_set'].get('B', 0)}/{inv['n_clips']} clips "
@@ -2432,7 +2462,7 @@ def main():
     clips, reps, players, keypoints, joints3d, charting, grades, jerseys = load_small()
     maps = Maps(clips, reps)
     periods = sorted(clips.period.astype(str).unique())
-    raw_clips_cols = pd.read_csv(RAW / "clips.csv", nrows=1).columns.tolist()
+    raw_clips_cols = pd.read_csv(RAW / "clips.csv", nrows=1, encoding="utf-8").columns.tolist()
     raw3d_cols = pq.ParquetFile(RAW / "pose3d" / f"{periods[0]}.parquet").schema_arrow.names
     pelvis_cols = [c for c in raw3d_cols if str(c).startswith("pelvis")]
     pelvis_xyz_present = all(f"pelvis_{a}" in raw3d_cols for a in ("x", "y", "z"))
@@ -2469,7 +2499,7 @@ def main():
         "pelvis_columns_found": pelvis_cols,
         "pose3d_pelvis_xyz_columns_present": bool(pelvis_xyz_present),
         "pose2d": {
-            "n_keypoints": 23,
+            "n_keypoints": int(len(kp_csv_23)),
             "names_in_order": res2d["keypoint_names_in_canonical_order"],
             "keypoints_csv_index_order": [
                 {"index": int(r.index), "name": str(r.name)} for r in kp_csv_23.itertuples(index=False)
@@ -2480,7 +2510,7 @@ def main():
             "n_rows": res2d["n_rows"],
         },
         "pose3d": {
-            "n_joints": 26,
+            "n_joints": int(len(joints3d)),
             "names_in_order": res3d["joint_names_in_canonical_order"],
             "order_matches_joints3d_csv": bool(res3d["joint_order_matches_joints3d_csv"]),
             "units": "metres relative to each player's pelvis, along camera axes (x right of image, y down, z away from camera), standard-size body (README); not for field position, distances or body size",
@@ -2490,7 +2520,7 @@ def main():
             "n_rows": res3d["n_rows"],
         },
         "pose2d_full": {
-            "n_keypoints": 133,
+            "n_keypoints": int(len(resfull["names"])),
             "names_in_order": resfull["names"],
             "keypoint_group_counts": resfull["keypoint_group_counts"],
             "feet_group_count": int(sum(1 for n in resfull["names"] if ("toe" in n or "heel" in n))),
@@ -2644,7 +2674,7 @@ def main():
     git_commit = None
     try:
         git_commit = subprocess.check_output(
-            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL
+            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True, encoding="utf-8", stderr=subprocess.DEVNULL
         ).strip()
     except Exception:
         git_commit = None
@@ -2659,18 +2689,18 @@ def main():
     existing = {}
     if out_path.exists():
         try:
-            existing = json.loads(out_path.read_text())
+            existing = json.loads(out_path.read_text(encoding="utf-8"))
         except Exception:
             existing = {}
     new_obj = {"meta": meta, "label_mapping": LABEL_MAPPING, "audit": jsonable(audit)}
     for k, v in existing.items():
         if k not in new_obj:
             new_obj[k] = v
-    out_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n")
+    out_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     log(f"[write] {out_path} ({out_path.stat().st_size / 1e3:.0f} kB)")
 
     report = build_report(jsonable(audit), meta)
-    (OUT / "audit_report.md").write_text(report)
+    (OUT / "audit_report.md").write_text(report, encoding="utf-8", newline="\n")
     log(f"[write] {OUT / 'audit_report.md'}")
     log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB")
 

@@ -17,7 +17,8 @@ Writes
     artifacts/outcomes.parquet
     outputs/numbers.json                (merges "features", keeps meta/label_mapping/audit/preprocess)
     outputs/contact_check_plot.png
-    feature_definitions.md              (repo root, generated from the in-code registry)
+    feature_definitions.md              (REPO root, or SHRINE_OUTPUTS when that env var is set;
+                                         generated from the in-code registry)
 
 See PHASE2_SPEC.md.  No z-scoring here (later phases fit z-scorers per role
 inside training folds only).  Seeds: 42 (only the contact-check plot uses
@@ -330,7 +331,12 @@ _BA_CACHE: dict = {}
 def design(cutoff_hz: float, fps: float):
     key = (float(cutoff_hz), float(fps))
     if key not in _BA_CACHE:
-        _BA_CACHE[key] = butter(4, float(cutoff_hz) / (float(fps) / 2.0), btype="low")
+        wn = float(cutoff_hz) / (float(fps) / 2.0)
+        if not 0.0 < wn < 1.0:
+            raise ValueError(
+                f"smoothing cutoff {cutoff_hz} Hz is not below the Nyquist frequency "
+                f"fps/2 = {float(fps) / 2.0:.4f} Hz (fps={fps}); choose a lower cutoff")
+        _BA_CACHE[key] = butter(4, wn, btype="low")
     return _BA_CACHE[key]
 
 
@@ -627,7 +633,7 @@ def resolve_b3d_names(root):
             return list(BUILTIN_B3D_NAMES), "builtin_70_name_list"
         src = cands[0]
     try:
-        df = pd.read_csv(src)
+        df = pd.read_csv(src, encoding="utf-8")
     except Exception as exc:
         raise RuntimeError(f"body3d keypoint names file could not be read: {src}: {exc}")
     if "name" not in df.columns:
@@ -1096,6 +1102,7 @@ def make_contact_plot(ids, data, d_value, path):
 # --------------------------------------------------------------------------------------
 def write_feature_definitions(path, meta, cutoff_hz, cutoff_source, defs, coverage, d_value):
     reg = FEATURE_REGISTRY()
+    field_line_coverage = field_line_coverage_text()
     lines = []
     lines.append("# Feature definitions — Phase 2 (Shrine Bowl, OL vs DL 1-on-1)")
     lines.append("")
@@ -1146,8 +1153,8 @@ def write_feature_definitions(path, meta, cutoff_hz, cutoff_source, defs, covera
     lines.append("A 2D-pixel + field-line metric-scale fallback for clips without body3d is NOT "
                  "implemented and is not the plan of record (Conor, 2026-12-16 19:06 GMT: he has "
                  "all of body3d, so the body3d shared camera frame is the primary geometry). Phase "
-                 "0 (D18) showed field-line masks exist for 143/143 clips (94.9% of frames have a "
-                 "line) so a metric scale is plausible, but it was never fitted, and normalising by "
+                 f"0 (D18) showed field-line masks exist for {field_line_coverage} so a metric "
+                 "scale is plausible, but it was never fitted, and normalising by "
                  "a projected 2D shoulder span is forbidden by TASK.md. Clips without body3d simply "
                  "have NaN b3d_* columns and are reported in the coverage block, never faked.")
     lines.append("")
@@ -1156,7 +1163,28 @@ def write_feature_definitions(path, meta, cutoff_hz, cutoff_source, defs, covera
     for item in CHECK_ITEMS:
         lines.append(f"- {item}")
     lines.append("")
-    path.write_text("\n".join(lines), encoding="utf-8")
+    path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
+def field_line_coverage_text():
+    """Coverage phrase for feature_definitions.md, derived from audit.masks.field_lines.
+
+    Reads OUT/numbers.json when it carries the Phase 0 masks block (clips with a field-line file /
+    clips total, and the share of clip frames with any line). Falls back to a wording that states
+    the coverage numbers are unavailable when the block is absent.
+    """
+    try:
+        num = json.loads((OUT / "numbers.json").read_text(encoding="utf-8"))
+        fl = num["audit"]["masks"]["field_lines"]
+        n_with = int(fl["n_clips_with_file"])
+        n_total = int(fl["n_clips_total"])
+        sh = fl.get("share_clip_frames_with_any_line")
+        if sh is None:
+            return f"{n_with}/{n_total} clips (frame share with a line not reported)"
+        return f"{n_with}/{n_total} clips ({100.0 * float(sh):.1f}% of frames have a line)"
+    except Exception:
+        return ("the clips in this run (audit.masks.field_lines unavailable in "
+                "outputs/numbers.json, so the coverage numbers are not stated here)")
 
 
 # --------------------------------------------------------------------------------------
@@ -1169,7 +1197,10 @@ def main():
     out_features = ART / "features.parquet"
     out_outcomes = ART / "outcomes.parquet"
     plot_path = OUT / "contact_check_plot.png"
-    md_path = REPO / "feature_definitions.md"
+    # Keep the repo clean when SHRINE_OUTPUTS points elsewhere (tests, temp runs):
+    # feature_definitions.md lives in REPO only for the default real run.
+    md_path = (REPO / "feature_definitions.md") if not os.environ.get("SHRINE_OUTPUTS") \
+        else (OUT / "feature_definitions.md")
 
     # ---------------- required inputs ----------------
     required = {
@@ -1191,7 +1222,7 @@ def main():
     cutoff_source = None
     if qc_path.is_file():
         try:
-            qc = json.loads(qc_path.read_text())
+            qc = json.loads(qc_path.read_text(encoding="utf-8"))
             cutoff_hz = float(qc["preprocess"]["smoothing"]["chosen_cutoff_hz"])
             cutoff_source = "qc_report.json:preprocess.smoothing.chosen_cutoff_hz"
         except Exception as exc:
@@ -1291,8 +1322,7 @@ def main():
     n_metadata = 0
     n_pose_body3d = 0
     n_none = 0
-    by_set_anchor = {"A": {"n_clips": 0, "n_metadata": 0, "n_pose_body3d": 0, "n_none": 0},
-                     "B": {"n_clips": 0, "n_metadata": 0, "n_pose_body3d": 0, "n_none": 0}}
+    by_set_anchor = {}
     clips_no_anchor = []
     for cid in sorted(data):
         rec = data[cid]
@@ -1315,6 +1345,7 @@ def main():
             n_none += 1
             by_set_anchor[s]["n_none"] += 1
             clips_no_anchor.append(cid)
+    by_set_anchor = {k: by_set_anchor[k] for k in sorted(by_set_anchor)}
     log(f"[03] anchors: metadata={n_metadata} pose_body3d={n_pose_body3d} none={n_none}")
 
     agree = {
@@ -1690,7 +1721,7 @@ def main():
     # ---------------- numbers.json ----------------
     try:
         git_commit = subprocess.check_output(
-            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True,
+            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True, encoding="utf-8",
             stderr=subprocess.DEVNULL).strip()
     except Exception:
         git_commit = None
@@ -1866,7 +1897,7 @@ def main():
     existing = {}
     if num_path.exists():
         try:
-            existing = json.loads(num_path.read_text())
+            existing = json.loads(num_path.read_text(encoding="utf-8"))
         except Exception:
             existing = {}
         if not isinstance(existing, dict):
@@ -1874,7 +1905,7 @@ def main():
     new_obj = dict(existing)
     new_obj["features"] = features_block
     num_path.parent.mkdir(parents=True, exist_ok=True)
-    num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n")
+    num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     log(f"[write] {num_path}")
 
     # ---------------- feature_definitions.md ----------------
