@@ -2578,5 +2578,173 @@ class TestPhase3(unittest.TestCase):
                                  f"{path.name}: still auto-discovers paths ({token})")
 
 
+class TestWindowsSafe(unittest.TestCase):
+    """Behavioural Windows-safety checks: `resource` absent, explicit-none body3d, tokens."""
+
+    BLOCK_RESOURCE = r"""
+import importlib.abc, runpy, sys
+
+
+class _BlockResource(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "resource" or fullname.startswith("resource."):
+            raise ModuleNotFoundError("No module named 'resource' (blocked for the test)")
+        return None
+
+
+sys.modules.pop("resource", None)
+sys.meta_path.insert(0, _BlockResource())
+try:
+    import resource  # noqa: F401
+except ModuleNotFoundError:
+    pass
+else:
+    raise SystemExit("resource import unexpectedly succeeded")
+"""
+
+    @staticmethod
+    def _src_scripts():
+        scripts = sorted((REPO / "src").glob("*.py"))
+        names = [p.name for p in scripts]
+        for expected in ("00_canonicalize.py", "01_audit.py", "02_preprocess.py",
+                         "03_features.py", "04_q1_baseline.py"):
+            assert expected in names, f"missing src/{expected}"
+        return scripts
+
+    def test_all_src_import_without_resource(self):
+        scripts = self._src_scripts()
+        self.assertEqual(len(scripts), 5, [p.name for p in scripts])
+        driver = self.BLOCK_RESOURCE + "\nrunpy.run_path(sys.argv[1], run_name=\"not_main\")\n"
+        for script in scripts:
+            with self.subTest(script=script.name):
+                r = subprocess.run([PY, "-c", driver, str(script)], cwd=str(REPO),
+                                   capture_output=True, text=True, timeout=600)
+                self.assertEqual(r.returncode, 0,
+                                 f"{script.name}: rc={r.returncode}\n{r.stdout}\n{r.stderr}")
+
+    def test_rss_helpers_without_resource(self):
+        scripts = self._src_scripts()
+        body = r"""
+import json
+ns = runpy.run_path(sys.argv[1], run_name="not_main")
+assert callable(ns.get("rss_mb")), "rss_mb missing/not callable"
+assert callable(ns.get("rss_str")), "rss_str missing/not callable"
+mb = ns["rss_mb"]()
+assert mb is None, f"rss_mb() should be None without resource, got {mb!r}"
+s = ns["rss_str"]()
+assert isinstance(s, str), f"rss_str() should be str, got {type(s)!r}"
+print(json.dumps({"rss_str": s, "formatted": f"{s} MB"}))
+"""
+        blocked = self.BLOCK_RESOURCE + body
+        for script in scripts:
+            with self.subTest(script=script.name):
+                r = subprocess.run([PY, "-c", blocked, str(script)], cwd=str(REPO),
+                                   capture_output=True, text=True, timeout=600)
+                self.assertEqual(r.returncode, 0,
+                                 f"{script.name}: rc={r.returncode}\n{r.stdout}\n{r.stderr}")
+                payload = json.loads(r.stdout.strip().splitlines()[-1])
+                self.assertEqual(payload["rss_str"], "n/a", script.name)
+                self.assertEqual(payload["formatted"], "n/a MB", script.name)
+
+        # Unblocked (normal POSIX): rss_str() keeps the numeric log shape.
+        driver = r"""
+import json, runpy, sys
+out = {}
+for p in sys.argv[1:]:
+    ns = runpy.run_path(p, run_name="not_main")
+    s = ns["rss_str"]()
+    out[p] = {"rss_str": s, "isdigit": s.isdigit(), "rss_mb": ns["rss_mb"]()}
+print(json.dumps(out))
+"""
+        r = subprocess.run([PY, "-c", driver] + [str(p) for p in scripts], cwd=str(REPO),
+                           capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        for script in scripts:
+            with self.subTest(script=script.name, unblocked=True):
+                entry = out[str(script)]
+                self.assertIsNotNone(entry["rss_mb"], script.name)
+                self.assertTrue(entry["isdigit"],
+                                f"{script.name}: rss_str()={entry['rss_str']!r} not numeric")
+
+    def test_body3d_explicit_none_env(self):
+        script = REPO / "src" / "03_features.py"
+        driver = r"""
+import json, runpy, sys
+ns = runpy.run_path(sys.argv[1], run_name="not_main")
+chosen, tried = ns["resolve_body3d_root"]()
+print("RESULT " + json.dumps({
+    "chosen": None if chosen is None else str(chosen),
+    "tried": tried,
+}))
+"""
+        env = {**os.environ, "SHRINE_BODY3D": ""}
+        r = subprocess.run([PY, "-c", driver, str(script)], cwd=str(REPO), env=env,
+                           capture_output=True, text=True, timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        line = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")][-1]
+        res = json.loads(line[len("RESULT "):])
+        self.assertIsNone(res["chosen"], f"explicit none picked a root: {res}")
+        self.assertEqual(res["tried"], [], "explicit none must not probe any candidate")
+        self.assertNotIn("body3d candidate", r.stdout,
+                         "explicit none must not log candidate probing")
+
+        tmp = tempfile.mkdtemp(prefix="shrine_b3d_")
+        try:
+            tdir = Path(tmp).resolve()
+            (tdir / "clip_dummy.npz").write_bytes(b"")
+            env = {**os.environ, "SHRINE_BODY3D": str(tdir)}
+            r = subprocess.run([PY, "-c", driver, str(script)], cwd=str(REPO), env=env,
+                               capture_output=True, text=True, timeout=600)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            line = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")][-1]
+            res = json.loads(line[len("RESULT "):])
+            self.assertIsNotNone(res["chosen"], "non-empty SHRINE_BODY3D not used")
+            self.assertEqual(Path(res["chosen"]).resolve(), tdir)
+            self.assertEqual(len(res["tried"]), 1, res["tried"])
+            self.assertEqual(Path(res["tried"][0]["path"]).resolve(), tdir)
+            self.assertTrue(res["tried"][0]["exists"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_all_src_source_windows_safe_tokens(self):
+        for script in self._src_scripts():
+            with self.subTest(script=script.name):
+                text = script.read_text(encoding="utf-8")
+                self.assertIsNone(
+                    re.search(r"\b(?:import|from)\s+(?:fcntl|pwd|termios)\b", text),
+                    f"{script.name}: POSIX-only module import")
+                self.assertNotIn("os.fork", text, script.name)
+                self.assertNotIn("/proc", text, script.name)
+                self.assertNotIn("shell=True", text, script.name)
+                i = text.find("import resource")
+                self.assertGreaterEqual(i, 0, f"{script.name}: no import resource")
+                before = text[max(0, i - 200):i]
+                after = text[i:i + 300]
+                self.assertIn("try:", before, f"{script.name}: import resource not guarded")
+                self.assertIn("except", after, f"{script.name}: import resource not guarded")
+
+    def test_all_notebooks_windows_safe_tokens(self):
+        nbs = sorted((REPO / "notebooks").glob("*.ipynb"))
+        self.assertEqual(len(nbs), 4, [p.name for p in nbs])
+        for path in nbs:
+            nb = json.loads(path.read_text(encoding="utf-8"))
+            code = ["".join(c.get("source", [])) for c in nb.get("cells", [])
+                    if c.get("cell_type") == "code"]
+            joined = "\n".join(code)
+            with self.subTest(notebook=path.name):
+                for i, src in enumerate(code):
+                    compile(src, f"{path.name}:code{i}", "exec")
+                self.assertIsNone(
+                    re.search(r"\b(?:import|from)\s+(?:fcntl|pwd|termios|resource)\b", joined),
+                    f"{path.name}: POSIX-only module import")
+                self.assertNotIn("os.fork", joined, path.name)
+                self.assertNotIn("/proc", joined, path.name)
+                self.assertNotIn("shell=True", joined, path.name)
+                self.assertNotIn("/mnt/", joined, path.name)
+                self.assertNotIn("!", joined, f"{path.name}: shell '!' token")
+                self.assertNotIn("%", joined, f"{path.name}: magic '%' token")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

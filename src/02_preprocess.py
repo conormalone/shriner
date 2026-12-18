@@ -97,6 +97,14 @@ def rss_mb():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
 
+def rss_str() -> str:
+    """RSS for log lines: numeric on POSIX, 'n/a' where `resource` is absent."""
+    rss = rss_mb()
+    if rss is None:
+        return "n/a"
+    return f"{rss:.0f}"
+
+
 def jsonable(obj):
     if isinstance(obj, dict):
         return {str(k): jsonable(v) for k, v in obj.items()}
@@ -698,7 +706,7 @@ def main():
     for src in ("2d", "3d"):
         for _, c in clips.iterrows():
             pass_a_clip(src, c, clip_kp[src], kp_index[src], cutoffs[src], acc[src])
-        log(f"[02] pass A {src} done (elapsed {time.time() - t0:.1f}s, rss {rss_mb():.0f} MB)")
+        log(f"[02] pass A {src} done (elapsed {time.time() - t0:.1f}s, rss {rss_str()} MB)")
         gc.collect()
 
     smooth_table = {"8": {}, "12": {}, "16": {}}
@@ -823,7 +831,7 @@ def main():
                     acc[src]["cov_after"], acc[src]["cov_cw_rows"]),
             }
             log(f"[02] pass B {src} written rows={rows_out} x_finite={x_fin} "
-                f"(elapsed {time.time() - t0:.1f}s, rss {rss_mb():.0f} MB)")
+                f"(elapsed {time.time() - t0:.1f}s, rss {rss_str()} MB)")
             gc.collect()
 
     # ---------------- assemble preprocess block ----------------
@@ -1044,7 +1052,7 @@ def main():
     num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n")
     log(f"[write] {num_path}")
 
-    log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_mb():.0f} MB")
+    log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB")
 
 
 if __name__ == "__main__":

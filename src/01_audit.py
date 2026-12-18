@@ -12,7 +12,6 @@ from __future__ import annotations
 import gc
 import json
 import os
-import resource
 import subprocess
 import sys
 import time
@@ -22,6 +21,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+
+try:
+    import resource
+except Exception:  # pragma: no cover - Windows has no resource module
+    resource = None
 
 SEED = 42
 REPO = Path(__file__).resolve().parents[1]
@@ -69,8 +73,18 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def rss_mb() -> float:
+def rss_mb():
+    if resource is None:
+        return None
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+
+
+def rss_str() -> str:
+    """RSS for log lines: numeric on POSIX, 'n/a' where `resource` is absent."""
+    rss = rss_mb()
+    if rss is None:
+        return "n/a"
+    return f"{rss:.0f}"
 
 
 # --------------------------------------------------------------------------------------
@@ -2430,18 +2444,18 @@ def main():
     res2d = audit_pose2d(d2, clips, maps, keypoints)
     del d2
     gc.collect()
-    log(f"[audit] pose2d done (rss {rss_mb():.0f} MB)")
+    log(f"[audit] pose2d done (rss {rss_str()} MB)")
 
     log("[load] canonical pose3d ...")
     d3 = pd.read_parquet(ART / "pose3d.parquet")
     res3d = audit_pose3d(d3, clips, maps, joints3d)
     del d3
     gc.collect()
-    log(f"[audit] pose3d done (rss {rss_mb():.0f} MB)")
+    log(f"[audit] pose3d done (rss {rss_str()} MB)")
 
     log("[audit] streaming canonical pose2d_full ...")
     resfull = audit_pose2d_full(clips, keypoints, maps)
-    log(f"[audit] pose2d_full done (rss {rss_mb():.0f} MB)")
+    log(f"[audit] pose2d_full done (rss {rss_str()} MB)")
 
     # ---------------- keypoints block ----------------
     kp_csv_23 = keypoints[keypoints.body_and_feet == 1].sort_values("index")
@@ -2598,7 +2612,7 @@ def main():
     audit_lb = block_labels(reps, charting, grades, clips)
     log("[audit] labels done")
     audit_mk = block_masks(clips)
-    log(f"[audit] masks done (rss {rss_mb():.0f} MB)")
+    log(f"[audit] masks done (rss {rss_str()} MB)")
 
     # build ordered audit dict
     audit = {}
@@ -2653,7 +2667,7 @@ def main():
     report = build_report(jsonable(audit), meta)
     (OUT / "audit_report.md").write_text(report)
     log(f"[write] {OUT / 'audit_report.md'}")
-    log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_mb():.0f} MB")
+    log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB")
 
 
 if __name__ == "__main__":

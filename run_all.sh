@@ -3,7 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PY="${PY:-/mnt/project_data/shrine_venv/bin/python}"
+if [ -z "${PY:-}" ]; then
+  if [ -x /mnt/project_data/shrine_venv/bin/python ]; then
+    PY=/mnt/project_data/shrine_venv/bin/python
+  else
+    PY=python3
+  fi
+fi
 export PYARROW_NUM_THREADS="${PYARROW_NUM_THREADS:-2}"
 
 # Phase 0: canonicalize + audit

@@ -288,6 +288,14 @@ def rss_mb():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
 
+def rss_str() -> str:
+    """RSS for log lines: numeric on POSIX, 'n/a' where `resource` is absent."""
+    rss = rss_mb()
+    if rss is None:
+        return "n/a"
+    return f"{rss:.0f}"
+
+
 def jsonable(obj):
     if isinstance(obj, dict):
         return {str(k): jsonable(v) for k, v in obj.items()}
@@ -572,9 +580,18 @@ BODY3D_CANDIDATES = []  # filled by resolve_body3d_root(), reported in numbers.j
 
 
 def resolve_body3d_root():
-    env = os.environ.get("SHRINE_BODY3D")
-    if env:
-        cands = [Path(env).expanduser()]
+    """Find the body3d root directory.  Returns (chosen_or_None, tried).
+
+    Env rule (`SHRINE_BODY3D`):
+      - set and non-empty -> only that path (expanded) is considered;
+      - set but empty ("") -> explicitly none: no candidates, no directory probing,
+        returns (None, []); this is how a notebook says "the user has no body3d";
+      - unset -> the built-in candidate list below, in order (direct-script and
+        run_all.sh reproducibility: it is what produced numbers.json's root).
+    """
+    if "SHRINE_BODY3D" in os.environ:
+        env = os.environ["SHRINE_BODY3D"]
+        cands = [Path(env).expanduser()] if env else []
     else:
         cands = [
             RAW / "body3d",
@@ -1232,7 +1249,7 @@ def main():
                 id_closer += 1
         if i % 25 == 0 or i == len(clips) - 1:
             log(f"[03] processed clip {i + 1}/{len(clips)} ({cid}) elapsed {time.time() - t0:.1f}s "
-                f"rss {rss_mb():.0f} MB")
+                f"rss {rss_str()} MB")
         gc.collect()
 
     # ---------------- d and pose-based contact detector ----------------
@@ -1868,7 +1885,7 @@ def main():
     log(f"[03] rows: features={n_rows_features} outcomes={len(outcome_rows)} "
         f"clips_with_bins={n_clips_with_bins}/{n_clips_total} body3d_clips={len(clips_with_b3d)}/"
         f"{n_clips_total}")
-    log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_mb():.0f} MB")
+    log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB")
 
 
 if __name__ == "__main__":

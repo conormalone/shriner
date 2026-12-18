@@ -172,6 +172,14 @@ def rss_mb():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
 
+def rss_str() -> str:
+    """RSS for log lines: numeric on POSIX, 'n/a' where `resource` is absent."""
+    rss = rss_mb()
+    if rss is None:
+        return "n/a"
+    return f"{rss:.0f}"
+
+
 def jsonable(obj):
     """Plain-Python, JSON-safe (non-finite floats -> None, floats rounded to 6 dp)."""
     if isinstance(obj, dict):
@@ -3129,7 +3137,7 @@ def main():
     log(f"[04] thresholds rows {len(thr_rows)}; rows b3d {len(rows_by_block['b3d'])} "
         f"n3d {len(rows_by_block['n3d'])}; curves {len(curves)}; robustness "
         f"{len(robustness)} variants")
-    log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_mb():.0f} MB")
+    log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB")
 
 
 if __name__ == "__main__":

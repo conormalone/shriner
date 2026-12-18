@@ -264,3 +264,31 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   executed on this machine resolve the same `repo`, `raw`, `art`, `out`, `body3d_root` values as the
   old resolver, and leaving the placeholders unedited raises `FileNotFoundError` listing each
   variable it needs. `src/` untouched; no analysis input or output changed.
+
+## PM decisions — Windows `resource` fix (2026-12-18)
+
+- **D34 — Windows-safe `resource` + `SHRINE_BODY3D=""` = explicit none.** Conor (2026-12-18) hit
+  `ModuleNotFoundError: No module named 'resource'` on his laptop. Two failure classes:
+  (1) `src/00_canonicalize.py` and `src/01_audit.py` did a bare `import resource`, so notebook 01
+  (which runs both as subprocesses) died at import on Windows. Both now use the same guarded
+  `try: import resource / except Exception: resource = None` as 02/03/04, and `rss_mb()` returns
+  `None` when `resource` is absent. (2) 02/03/04 guarded the import but still formatted
+  `{rss_mb():.0f}` in log lines, which raises `TypeError` on `None` on Windows. All five scripts
+  now have `rss_str()` — `f"{rss:.0f}"` on POSIX, `"n/a"` when `resource` is absent — and every
+  `{rss_mb():.0f}` log interpolation was replaced with `{rss_str()}`; on Linux the log text is
+  unchanged. Log/report formatting only: no value written to JSON/parquet/markdown changed.
+  Separately, `src/03_features.py:resolve_body3d_root()` treated an unset-or-empty
+  `SHRINE_BODY3D` as "discover", so notebooks 03/04 (which popped the env var when
+  `body3d_root=None`) silently fell back to auto-discovery, contradicting D33. New env rule:
+  `SHRINE_BODY3D` set and non-empty → that path only; set and empty (`""`) → explicitly none, no
+  probing, returns `(None, [])`; unset → the existing candidate list unchanged and in the same
+  order (kept for direct-script / `run_all.sh` reproducibility — it is what produced
+  `numbers.json`'s root `/mnt/project_data/body3d_sample`). Notebooks 03 and 04 now set
+  `env["SHRINE_BODY3D"] = ""` when `body3d_root is None`. `run_all.sh` keeps
+  `/mnt/project_data/shrine_venv/bin/python` as first choice only when it is executable, else
+  falls back to `python3`. Regression tests: new `TestWindowsSafe` in `tests/test_checks.py`
+  (5 tests: all five `src/*.py` import and run via `runpy` with `resource` blocked through
+  `sys.meta_path`; `rss_mb()`/`rss_str()` behaviour blocked and unblocked; `SHRINE_BODY3D=""`
+  returns `(None, [])` and a non-empty dir is used with exactly one candidate; source and notebook
+  token scans). Existing tests unchanged and not weakened. `outputs/numbers.json` sha256
+  unchanged (`ed6a1f7db8aea4b20ea3ba4066506a7dc54371347b5255f5be74f7eb5a02ff2b`).

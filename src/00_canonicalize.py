@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import resource
 import sys
 import time
 from pathlib import Path
@@ -28,6 +27,11 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+try:
+    import resource
+except Exception:  # pragma: no cover - Windows has no resource module
+    resource = None
 
 SEED = 42
 REPO = Path(__file__).resolve().parents[1]
@@ -43,8 +47,18 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def rss_mb() -> float:
+def rss_mb():
+    if resource is None:
+        return None
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+
+
+def rss_str() -> str:
+    """RSS for log lines: numeric on POSIX, 'n/a' where `resource` is absent."""
+    rss = rss_mb()
+    if rss is None:
+        return "n/a"
+    return f"{rss:.0f}"
 
 
 # --------------------------------------------------------------------------------------
@@ -741,7 +755,7 @@ def main():
 
     log(
         f"[done] rows: pose2d={n2d} pose3d={n3d} pose2d_full={nfull} boxes={nbox} "
-        f"| elapsed={time.time() - t0:.1f}s peak_rss={rss_mb():.0f} MB"
+        f"| elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB"
     )
 
 
