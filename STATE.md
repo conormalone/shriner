@@ -34,7 +34,10 @@ Last updated: 2026-12-21 (PM, D37 committed + body3d path reconciled; Phase 4 sp
   (n3d), `outputs/numbers.json["q1_baseline"]`, D20 notebook
   `notebooks/04_phase3_q1_baseline.ipynb`, `TestPhase3` (12 tests).
 - **Next: Phase 4 (step 4) / step 5 coupled model** — Q1 is the static contact baseline the coupled
-  model must beat out of sample (TASK.md step 5). No Phase 4 spec yet.
+  model must beat out of sample (TASK.md step 5). Phase 4 STARTED this cycle: `PHASE4_SPEC.md`,
+  `src/05_single_hmm.py`, `src/06_chmm.py`, planted-coupling recovery (green), `TestPlantedCoupling`
+  + `TestPhase4` (85/85 tests). Next: run the full single-chain/coupled fits on the A-only data
+  (`state_dictionary.csv` + model comparison), then step 5.
 
 
 ## Standing rule — notebook paths (D33, Conor 2026-12-17 16:56 GMT)
@@ -280,12 +283,12 @@ cycle — see "Analysis population facts" below for the current numbers.**
 
 ## Next
 
-- Phase 3 — Q1 baseline (`src/04_q1_baseline.py`): write `analysis_plan.md` first (hypotheses,
-  measurement times, bins, definition of "enough"), then run; OL and DL separately with opponent
-  technique covariates; win rate by quantile bin + 2D surface; spline logistic; hinge/change-point
-  "enough"; compensation interaction; robustness; validate against grades. Needs `PHASE3_SPEC.md`
-  and a D20 notebook; z-scoring per role inside training folds only (D12 leave-one-year-out, one-year
-  degeneration reported not crashed).
+- Phase 4: run `src/05_single_hmm.py` (K ∈ {3,4,5,6}, 20 restarts, sticky Dirichlet) →
+  `outputs/state_dictionary.csv` + `numbers.json["single_hmm"]`; then `src/06_chmm.py` (custom numpy
+  EM, planted-coupling recovery already green, uncoupled/one-way/fully-coupled comparison) →
+  `numbers.json["chmm"]` + `state_cards.md`. State names are `[CHECK]` until Conor confirms.
+- Then step 5 (evaluation, `07_evaluate.py`): filtered-state-posterior features, outcome models,
+  transition hypotheses, out-of-sample comparison vs the Q1 static baseline.
 - Keep the D12 fold handling: leave-one-year-out, no crash on one year.
 
 ## Gate rule — end-to-end synthetic run every cycle (D35, Conor 2026-12-18)

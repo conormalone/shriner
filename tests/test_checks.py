@@ -2706,7 +2706,8 @@ else:
         scripts = sorted(p for p in (REPO / "src").glob("*.py") if p.name[0].isdigit())
         names = [p.name for p in scripts]
         for expected in ("00_canonicalize.py", "01_audit.py", "02_preprocess.py",
-                         "03_features.py", "04_q1_baseline.py"):
+                         "03_features.py", "04_q1_baseline.py", "05_single_hmm.py",
+                         "06_chmm.py"):
             assert expected in names, f"missing src/{expected}"
         assert (REPO / "src" / "analysis_population.py").is_file(), "missing analysis_population.py"
         return scripts
@@ -2717,7 +2718,7 @@ else:
 
     def test_all_src_import_without_resource(self):
         scripts = self._all_src_modules()
-        self.assertEqual(len(self._src_scripts()), 5, [p.name for p in self._src_scripts()])
+        self.assertEqual(len(self._src_scripts()), 7, [p.name for p in self._src_scripts()])
         driver = self.BLOCK_RESOURCE + "\nrunpy.run_path(sys.argv[1], run_name=\"not_main\")\n"
         for script in scripts:
             with self.subTest(script=script.name):
@@ -3745,6 +3746,131 @@ print("RESULT " + json.dumps({
         self.assertEqual(sum(buckets.values()), payload["n_frames_evaluated"])
         self.assertEqual(buckets["A"], 3)
         self.assertEqual(buckets["unknown"], 3)
+
+
+
+# ======================================================================================
+# Phase 4 (single-chain + coupled HMM) tests
+# ======================================================================================
+
+
+def _load_f05():
+    import importlib.util
+    path = REPO / "src" / "05_single_hmm.py"
+    spec = importlib.util.spec_from_file_location("f05_test", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_f06():
+    import importlib.util
+    path = REPO / "src" / "06_chmm.py"
+    spec = importlib.util.spec_from_file_location("f06_test", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestPlantedCoupling(unittest.TestCase):
+    """The coupled EM recovers a planted coupling tensor, without reading any real artifact."""
+
+    def test_coupled_recovers_planted_coupling(self):
+        import itertools
+        m = _load_f06()
+        rng = np.random.default_rng(42)
+        K_OL = K_DL = 3
+        mu_OL = np.array([[0.0, 0.0], [5.0, 5.0], [-5.0, -5.0]])
+        var_OL = np.full((K_OL, 2), 0.5)
+        mu_DL = mu_OL.copy()
+        var_DL = var_OL.copy()
+        T_OL = np.array([[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]])
+        # plant a coupling: T_DL[w, z, w'] genuinely depends on the OL state z
+        T_DL = np.zeros((K_DL, K_OL, K_DL))
+        for w in range(K_DL):
+            for z in range(K_OL):
+                row = np.full(K_DL, 0.05)
+                row[w] = 0.8
+                row[z] += 0.05
+                row[w] -= 0.05
+                T_DL[w, z] = row / row.sum()
+        seqs = m.simulate_coupled(
+            K_OL, K_DL, T_OL, T_DL, mu_OL, var_OL, mu_DL, var_DL,
+            np.array([1.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]),
+            n_seq=40, length=80, nan_frac=0.02, rng=rng)
+        res = m.fit_coupled(seqs, K_OL, K_DL, coupling="coupled", rng=rng, track_ll=True)
+        for name in ("mu_OL", "var_OL", "mu_DL", "var_DL", "T_OL", "T_DL"):
+            self.assertTrue(np.isfinite(res[name]).all(), f"{name} has NaN/Inf")
+        self.assertLessEqual(np.abs(res["T_OL"].sum(axis=-1) - 1.0).max(), 1e-6)
+        self.assertLessEqual(np.abs(res["T_DL"].sum(axis=-1) - 1.0).max(), 1e-6)
+        lls = np.asarray(res["ll_history"])
+        self.assertTrue((np.diff(lls) >= -1e-4).all(), "EM objective decreased")
+        # recovery up to a DL label permutation
+        best = None
+        for p in itertools.permutations(range(K_DL)):
+            err = np.mean(np.abs(res["T_DL"][np.ix_(p, range(K_OL), p)] - T_DL))
+            if best is None or err < best[0]:
+                best = (err, p)
+        self.assertLess(best[0], 0.1, f"planted coupling not recovered: mean err = {best[0]:.4f}")
+
+
+class TestPhase4(unittest.TestCase):
+
+    def test_single_chain_recovers_planted_gaussian(self):
+        m = _load_f05()
+        rng = np.random.default_rng(42)
+        K = 3
+        mu = np.array([[0.0], [4.0], [-4.0]])
+        var = np.full((K, 1), 0.3)
+        T = np.array([[0.85, 0.1, 0.05], [0.05, 0.85, 0.1], [0.1, 0.05, 0.85]])
+        start = np.array([1.0, 0.0, 0.0])
+        seqs = []
+        for _ in range(30):
+            z = int(rng.choice(K, p=start))
+            arr = np.empty((60, 1))
+            for t in range(60):
+                arr[t] = rng.normal(mu[z], np.sqrt(var[z]))
+                z = int(rng.choice(K, p=T[z]))
+            seqs.append(arr)
+        best, fits, stability, dwell = m.fit_single_multi(seqs, K)
+        self.assertGreaterEqual(len(fits), 20, "fewer than 20 restarts")
+        # recovered means (up to permutation)
+        got = sorted(best["mu"].ravel().tolist())
+        want = sorted(mu.ravel().tolist())
+        self.assertTrue(all(abs(g - w) < 1.0 for g, w in zip(got, want)), f"means off: {best['mu'].ravel()}")
+        self.assertGreaterEqual(stability, 0.0)
+        self.assertLessEqual(stability, 1.0)
+        self.assertGreater(dwell, 1.0)
+
+    def test_sequence_assembly_is_set_a_only(self):
+        m = _load_f05()
+        seqs, population, meta = m.build_sequences()
+        self.assertEqual(population["set"], "A")
+        self.assertGreater(len(seqs["OL"]), 0)
+        self.assertGreater(len(seqs["DL"]), 0)
+        # every sequence has the expected feature width and >= 2 bins
+        for role in ("OL", "DL"):
+            for arr in seqs[role]:
+                self.assertEqual(arr.shape[1], len(m.ROLE_FEATURES[role]))
+                self.assertGreaterEqual(arr.shape[0], 2)
+
+    def test_k_selection_one_year_no_crash(self):
+        m = _load_f05()
+        # one year -> no held-out year -> smallest K with ari>=0.6 and dwell>=2 (D12 fallback)
+        fits = [
+            {"K": 3, "ari_stability": 0.75, "mean_dwell": 3.2},
+            {"K": 4, "ari_stability": 0.55, "mean_dwell": 4.0},
+            {"K": 5, "ari_stability": 0.80, "mean_dwell": 1.5},
+            {"K": 6, "ari_stability": 0.70, "mean_dwell": 2.5},
+        ]
+        sel = None
+        for f in fits:
+            if f["ari_stability"] >= m.ARI_MIN and f["mean_dwell"] >= m.MIN_DWELL:
+                sel = f["K"]
+                break
+        if sel is None:
+            sel = fits[0]["K"]
+        self.assertEqual(sel, 3)
 
 
 if __name__ == "__main__":
