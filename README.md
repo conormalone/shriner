@@ -22,10 +22,10 @@
 Layout: `src/00..09`, `notebooks/`, `tests/test_checks.py`, `PHASE*_SPEC.md`, `artifacts/` (intermediate
 Parquet, on USB), `outputs/numbers.json`, `submission/`.
 
-**Analysis population (D37, Conor 2026-12-18): set A clips only.** The analysis population is clips
-with `set == "A"` (a rep is in iff it has at least one A clip; a mixed rep keeps its A clip and
-loses its B clip). The rule lives in one place, `src/analysis_population.py`; `02`, `03` and `04` and
-every artefact they write are A-only, and `outputs/numbers.json["population"]` (also
-`qc_report.json["population"]`) records the declaration. The canonical tables and the Phase 0 audit
-still cover **both** sets: the audit's A-vs-B comparison is kept and
-`outputs/audit_report.md` carries an "Analysis population (decision 2026-12-18)" section.
+**Analysis population (D38, Conor 2026-12-21): full data (both sets A and B).** The analysis
+population is every canonical clip and rep of both sets; nothing is excluded. The rule lives in one
+place, `src/analysis_population.py` (`POPULATION_MODE`); `02`, `03` and `04` and every artefact they
+write use the full population, and `outputs/numbers.json["population"]` (also
+`qc_report.json["population"]`) records the declaration. The clip-level set-A restriction
+(D37, 2026-12-18) is deferred and remains switchable via `POPULATION_MODE = "set_A"`; see
+`POPULATION_A_SPEC.md`.

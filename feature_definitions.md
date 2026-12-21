@@ -3,10 +3,10 @@
 - Phase: 2 (features)
 - Source script: `src/03_features.py`
 - Seed: 42
-- Git commit: 5c643f6f0a03133acb4332cd6d755a8c0ee586b4
-- Generated at (UTC): 2026-12-18T19:07:47Z
+- Git commit: 5d83f2ba7afd79d361750d90e2e0c351ef0504a8
+- Generated at (UTC): 2026-12-21T16:51:39Z
 - Body3d smoothing cutoff: 12.0 Hz (source: qc_report.json:preprocess.smoothing.chosen_cutoff_hz)
-- Analysis population: set A clips only (`set_A_clips`, rule in `src/analysis_population.py`): 89 clips of 143 all, 59 reps in of 86 all; every coverage denominator below is the set A row count.
+- Analysis population: full data (both sets A and B, `full_clips`, rule in `src/analysis_population.py`): 143 clips of 143 all, 86 reps in of 86 all; every coverage denominator below is the full-data row count.
 - Coverage numbers in this file come from the run that wrote it; re-running on a different body3d root updates the coverage table.
 
 Raw, unscaled features: no z-scoring is done in Phase 2 (later phases fit z-scorers per role inside training folds only). `features.parquet` has one row per anchored (clip, player, ~100 ms bin); `outcomes.parquet` has one row per clip with body3d, an anchor and a non-empty window.
@@ -76,44 +76,44 @@ Raw, unscaled features: no z-scoring is done in Phase 2 (later phases fit z-scor
 
 | column | n_finite | n_rows | share |
 |---|---|---|---|
-| `b3d_hand_width_rel_opp_shoulder` | 46 | 4390 | 0.0105 |
-| `b3d_hand_pen_left` | 46 | 4390 | 0.0105 |
-| `b3d_hand_pen_right` | 46 | 4390 | 0.0105 |
-| `b3d_elbow_angle_left` | 46 | 4390 | 0.0105 |
-| `b3d_elbow_angle_right` | 46 | 4390 | 0.0105 |
-| `b3d_elbow_angvel_left` | 44 | 4390 | 0.0100 |
-| `b3d_elbow_angvel_right` | 44 | 4390 | 0.0100 |
-| `b3d_punch_asymmetry` | 46 | 4390 | 0.0105 |
-| `b3d_pad_level` | 46 | 4390 | 0.0105 |
-| `b3d_pad_level_diff` | 46 | 4390 | 0.0105 |
-| `b3d_wrist_elev_left` | 46 | 4390 | 0.0105 |
-| `b3d_wrist_elev_right` | 46 | 4390 | 0.0105 |
-| `b3d_wrist_speed_left` | 44 | 4390 | 0.0100 |
-| `b3d_wrist_speed_right` | 44 | 4390 | 0.0100 |
-| `b3d_wrist_speed` | 44 | 4390 | 0.0100 |
-| `b3d_closing_speed` | 44 | 4390 | 0.0100 |
-| `b3d_knee_flexion_left` | 46 | 4390 | 0.0105 |
-| `b3d_knee_flexion_right` | 46 | 4390 | 0.0105 |
-| `b3d_hip_flexion_left` | 46 | 4390 | 0.0105 |
-| `b3d_hip_flexion_right` | 46 | 4390 | 0.0105 |
-| `b3d_trunk_lean` | 46 | 4390 | 0.0105 |
-| `b3d_balance_offset` | 46 | 4390 | 0.0105 |
-| `n3d_elbow_angle_left` | 4351 | 4390 | 0.9911 |
-| `n3d_elbow_angle_right` | 4345 | 4390 | 0.9897 |
-| `n3d_elbow_angvel_left` | 4318 | 4390 | 0.9836 |
-| `n3d_elbow_angvel_right` | 4308 | 4390 | 0.9813 |
-| `n3d_punch_asymmetry` | 4320 | 4390 | 0.9841 |
-| `n3d_wrist_elev_left` | 4353 | 4390 | 0.9916 |
-| `n3d_wrist_elev_right` | 4350 | 4390 | 0.9909 |
-| `n3d_wrist_speed_left` | 4328 | 4390 | 0.9859 |
-| `n3d_wrist_speed_right` | 4321 | 4390 | 0.9843 |
-| `n3d_wrist_speed` | 4357 | 4390 | 0.9925 |
-| `n3d_knee_flexion_left` | 4353 | 4390 | 0.9916 |
-| `n3d_knee_flexion_right` | 4357 | 4390 | 0.9925 |
-| `n3d_hip_flexion_left` | 4368 | 4390 | 0.9950 |
-| `n3d_hip_flexion_right` | 4369 | 4390 | 0.9952 |
-| `n3d_trunk_lean` | 4370 | 4390 | 0.9954 |
-| `n3d_balance_offset` | 4343 | 4390 | 0.9893 |
+| `b3d_hand_width_rel_opp_shoulder` | 46 | 6298 | 0.0073 |
+| `b3d_hand_pen_left` | 46 | 6298 | 0.0073 |
+| `b3d_hand_pen_right` | 46 | 6298 | 0.0073 |
+| `b3d_elbow_angle_left` | 46 | 6298 | 0.0073 |
+| `b3d_elbow_angle_right` | 46 | 6298 | 0.0073 |
+| `b3d_elbow_angvel_left` | 44 | 6298 | 0.0070 |
+| `b3d_elbow_angvel_right` | 44 | 6298 | 0.0070 |
+| `b3d_punch_asymmetry` | 46 | 6298 | 0.0073 |
+| `b3d_pad_level` | 46 | 6298 | 0.0073 |
+| `b3d_pad_level_diff` | 46 | 6298 | 0.0073 |
+| `b3d_wrist_elev_left` | 46 | 6298 | 0.0073 |
+| `b3d_wrist_elev_right` | 46 | 6298 | 0.0073 |
+| `b3d_wrist_speed_left` | 44 | 6298 | 0.0070 |
+| `b3d_wrist_speed_right` | 44 | 6298 | 0.0070 |
+| `b3d_wrist_speed` | 44 | 6298 | 0.0070 |
+| `b3d_closing_speed` | 44 | 6298 | 0.0070 |
+| `b3d_knee_flexion_left` | 46 | 6298 | 0.0073 |
+| `b3d_knee_flexion_right` | 46 | 6298 | 0.0073 |
+| `b3d_hip_flexion_left` | 46 | 6298 | 0.0073 |
+| `b3d_hip_flexion_right` | 46 | 6298 | 0.0073 |
+| `b3d_trunk_lean` | 46 | 6298 | 0.0073 |
+| `b3d_balance_offset` | 46 | 6298 | 0.0073 |
+| `n3d_elbow_angle_left` | 6262 | 6298 | 0.9943 |
+| `n3d_elbow_angle_right` | 6260 | 6298 | 0.9940 |
+| `n3d_elbow_angvel_left` | 6235 | 6298 | 0.9900 |
+| `n3d_elbow_angvel_right` | 6226 | 6298 | 0.9886 |
+| `n3d_punch_asymmetry` | 6248 | 6298 | 0.9921 |
+| `n3d_wrist_elev_left` | 6261 | 6298 | 0.9941 |
+| `n3d_wrist_elev_right` | 6259 | 6298 | 0.9938 |
+| `n3d_wrist_speed_left` | 6244 | 6298 | 0.9914 |
+| `n3d_wrist_speed_right` | 6241 | 6298 | 0.9909 |
+| `n3d_wrist_speed` | 6256 | 6298 | 0.9933 |
+| `n3d_knee_flexion_left` | 6254 | 6298 | 0.9930 |
+| `n3d_knee_flexion_right` | 6249 | 6298 | 0.9922 |
+| `n3d_hip_flexion_left` | 6260 | 6298 | 0.9940 |
+| `n3d_hip_flexion_right` | 6261 | 6298 | 0.9941 |
+| `n3d_trunk_lean` | 6259 | 6298 | 0.9938 |
+| `n3d_balance_offset` | 6231 | 6298 | 0.9894 |
 
 `d` (contact distance threshold) for this run: 0.372070 m.
 

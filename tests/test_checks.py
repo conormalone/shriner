@@ -105,7 +105,7 @@ def canonical_reps_all():
 
 
 def canonical_a():
-    """(clips, reps) of the analysis population (set A clips only)."""
+    """(clips, reps) of the analysis population (full data by default; set A switchable)."""
     if "a" not in _POP_CACHE:
         _POP_CACHE["a"] = AP_MOD.filter_population(canonical_clips_all(), canonical_reps_all())
     return _POP_CACHE["a"]
@@ -652,7 +652,7 @@ class TestPhase1(unittest.TestCase):
         src = pd.read_parquet(CLEAN, columns=["source"])["source"].astype(str).value_counts()
         self.assertEqual(int(src.get("2d", 0)), n2)
         self.assertEqual(int(src.get("3d", 0)), n3)
-        # the clean table holds set A clips only (D37)
+        # the clean table holds the full analysis population (both sets)
         clean_ids = pd.read_parquet(CLEAN, columns=["clip_id"])["clip_id"].astype(str).unique()
         self.assertEqual(set(clean_ids.tolist()), set(a_clip_ids()))
         # sorted order and no duplicate keys
@@ -1104,7 +1104,7 @@ def _p2_b3d_names(root):
 
 
 def _p2_b3d_clips(root):
-    """Analysis-population clips (set A) that have a body3d npz."""
+    """Analysis-population clips that have a body3d npz."""
     if root is None:
         return []
     clip_ids = a_clip_ids()
@@ -2527,7 +2527,7 @@ class TestPhase3(unittest.TestCase):
         for path in (Q1_PNG_B3D, Q1_PNG_N3D):
             self.assertTrue(path.exists(), f"missing {path}")
             self.assertGreater(path.stat().st_size, 1000)
-        # prior blocks intact: the features block is the A-only population
+        # prior blocks intact: the features block is the full-data population
         self.assertEqual(int(all_nums["features"]["inputs"]["n_reps"]),
                          len(canonical_a()[1]))
         for key in ("meta", "label_mapping", "audit", "preprocess", "features"):
@@ -3218,7 +3218,7 @@ class TestEndToEndSyntheticPipeline(unittest.TestCase):
         raw, art, out, periods = self._run_chain(tdir, n_periods)
         n_clips_all = 4 * n_periods          # 2 reps x 2 sets per period, canonical tables
         n_reps = 2 * n_periods
-        n_clips = 2 * n_periods              # analysis population: one A clip per synthetic rep
+        n_clips = 4 * n_periods              # analysis population = full data (both sets)
 
         # ---- artifacts ----
         art_files = [
@@ -3270,29 +3270,28 @@ class TestEndToEndSyntheticPipeline(unittest.TestCase):
         self.assertEqual(sorted(audit["keypoints"]["pose2d_full"]["names_in_order"]),
                          sorted(self.KP133))
 
-        # ---- population declaration: set A clips only (audit keeps both sets) ----
+        # ---- population declaration: full data (both sets; audit keeps both sets too) ----
         pop = num["population"]
-        self.assertEqual(pop["set"], "A")
-        self.assertEqual(pop["id"], "set_A_clips")
+        self.assertEqual(pop["set"], "A+B")
+        self.assertEqual(pop["id"], "full_clips")
         self.assertEqual(pop["n_clips_all"], n_clips_all)
         self.assertEqual(pop["n_clips_analysis"], n_clips)
-        self.assertEqual(pop["n_clips_excluded"], n_clips_all - n_clips)
+        self.assertEqual(pop["n_clips_excluded"], 0)
         self.assertEqual(pop["n_reps_all"], n_reps)
         self.assertEqual(pop["n_reps_analysis"], n_reps)
         self.assertEqual(pop["n_reps_excluded"], 0)
         self.assertEqual(pop["n_reps_by_clip_sets"]["mixed_A_and_B"], n_reps)
-        self.assertEqual(pop["n_reps_kept_with_B_clip_dropped"], n_reps)
-        self.assertEqual(pop["n_clips_excluded_from_mixed_reps"], n_reps)
+        self.assertEqual(pop["n_reps_kept_with_B_clip_dropped"], 0)
+        self.assertEqual(pop["n_clips_excluded_from_mixed_reps"], 0)
         a_ids = set(i for c in pd.read_parquet(art / "clips.parquet").itertuples()
                     if str(c.set) == "A" for i in [str(c.clip_id)])
         b_ids = set(i for c in pd.read_parquet(art / "clips.parquet").itertuples()
                     if str(c.set) != "A" for i in [str(c.clip_id)])
-        self.assertEqual(len(a_ids), n_clips)
-        self.assertEqual(len(b_ids), n_clips_all - n_clips)
+        self.assertEqual(len(a_ids), n_clips // 2)
+        self.assertEqual(len(b_ids), n_clips // 2)
         clean_ids = pd.read_parquet(art / "clean_trajectories.parquet",
                                     columns=["clip_id"])["clip_id"].astype(str).unique()
-        self.assertEqual(set(clean_ids.tolist()), a_ids)
-        self.assertTrue(set(clean_ids.tolist()).isdisjoint(b_ids))
+        self.assertEqual(set(clean_ids.tolist()), a_ids | b_ids)
         clips_s = pd.read_parquet(art / "clips.parquet")
         reps_s = pd.read_parquet(art / "reps.parquet")
         self.assertEqual(pop, AP_MOD.population_record(clips_s, reps_s))
@@ -3300,10 +3299,13 @@ class TestEndToEndSyntheticPipeline(unittest.TestCase):
         self.assertEqual(qc_s["population"], pop)
         for art_name, col in (("features.parquet", "clip_id"), ("outcomes.parquet", "clip_id")):
             ids = set(pd.read_parquet(art / art_name)[col].astype(str).unique().tolist())
-            self.assertTrue(ids.isdisjoint(b_ids), f"{art_name} holds a non-A clip id")
-            self.assertTrue(ids.issubset(a_ids), f"{art_name} holds an unexpected clip id")
+            self.assertTrue(ids.issubset(a_ids | b_ids), f"{art_name} holds an unexpected clip id")
+        f_ids = set(pd.read_parquet(art / "features.parquet",
+                                    columns=["clip_id"])["clip_id"].astype(str).unique().tolist())
+        self.assertEqual(f_ids, a_ids | b_ids,
+                         "features does not cover every clip of both sets")
 
-        # ---- preprocess / features / q1 (A-only) ----
+        # ---- preprocess / features / q1 (full data) ----
         pre = num["preprocess"]
         sm = pre["smoothing"]
         self.assertIn(sm["chosen_cutoff_hz"], [8, 12, 16])
@@ -3327,7 +3329,7 @@ class TestEndToEndSyntheticPipeline(unittest.TestCase):
         rep_md = (out / "audit_report.md").read_text(encoding="utf-8")
         self.assertIn("Phase 0 audit report", rep_md)
         self.assertIn(f"{n_periods} periods", rep_md)
-        self.assertIn("Analysis population (decision 2026-12-18)", rep_md)
+        self.assertIn("Analysis population (decision 2026-12-21)", rep_md)
         fd_md = (out / "feature_definitions.md").read_text(encoding="utf-8")
         self.assertIn(f"{n_clips} clips of {n_clips_all} all", fd_md)
 
@@ -3413,7 +3415,7 @@ class TestNoHardcodedCardinality(unittest.TestCase):
 
 
 class TestAnalysisPopulation(unittest.TestCase):
-    """D37 / POPULATION_A_SPEC: the analysis population is clip-level set A only."""
+    """Population (D37/D38): default = full data (both sets); set-A kept switchable."""
 
     ANALYTIC_TABLES = [
         ("clean_trajectories", CLEAN, "clip_id"),
@@ -3426,75 +3428,74 @@ class TestAnalysisPopulation(unittest.TestCase):
     def test_module_and_constants(self):
         path = REPO / "src" / "analysis_population.py"
         self.assertTrue(path.is_file(), f"missing {path}")
-        self.assertEqual(AP_MOD.ANALYSIS_SET, "A")
-        self.assertEqual(AP_MOD.POPULATION_ID, "set_A_clips")
+        self.assertEqual(AP_MOD.POPULATION_MODE, "full")
+        self.assertEqual(AP_MOD.ANALYSIS_SET, "A")  # the set-A path is kept switchable
+        self.assertEqual(AP_MOD.POPULATION_ID, "full_clips")
+        self.assertEqual(AP_MOD.POPULATION_SET, "A+B")
         self.assertTrue(AP_MOD.POPULATION_RULE)
         self.assertIn("A", AP_MOD.POPULATION_RULE)
+        self.assertIn("B", AP_MOD.POPULATION_RULE)
 
     def test_filter_clips_and_population_helpers(self):
-        clips_a, reps_a = canonical_a()
-        self.assertTrue(set(clips_a["set"].astype(str).unique()) == {"A"})
-        self.assertEqual(clips_a["clip_id"].astype(str).tolist(),
-                         sorted(clips_a["clip_id"].astype(str).tolist()))
-        self.assertEqual(reps_a["rep_id"].astype(str).tolist(),
-                         sorted(reps_a["rep_id"].astype(str).tolist()))
+        clips_pop, reps_pop = canonical_a()
+        # full data: both sets are present
+        self.assertEqual(set(clips_pop["set"].astype(str).unique()), {"A", "B"})
+        self.assertEqual(clips_pop["clip_id"].astype(str).tolist(),
+                         sorted(clips_pop["clip_id"].astype(str).tolist()))
+        self.assertEqual(reps_pop["rep_id"].astype(str).tolist(),
+                         sorted(reps_pop["rep_id"].astype(str).tolist()))
         for col in ("n_clips_analysis", "n_clips_pose_analysis", "sets_present"):
-            self.assertIn(col, reps_a.columns)
+            self.assertIn(col, reps_pop.columns)
         # canonical n_clips / n_clips_pose meanings are untouched
         reps_all = canonical_reps_all()
         for col in ("n_clips", "n_clips_pose"):
-            self.assertIn(col, reps_a.columns)
+            self.assertIn(col, reps_pop.columns)
         m = reps_all.set_index("rep_id")["n_clips"].to_dict()
-        for r in reps_a.itertuples():
+        for r in reps_pop.itertuples():
             self.assertEqual(int(r.n_clips), int(m[str(r.rep_id)]))
-        # every rep in the population has >= 1 A clip; n_clips_analysis sums to the A clips
-        self.assertTrue((reps_a["n_clips_analysis"].astype(int) >= 1).all())
-        self.assertEqual(int(reps_a["n_clips_analysis"].astype(int).sum()), int(len(clips_a)))
-        for r in reps_a.itertuples():
-            self.assertIn("A", str(r.sets_present).split("+"))
-
-    def test_no_analytic_artefact_holds_a_non_a_clip(self):
-        a_ids = set(a_clip_ids())
+        # every rep is in the population; n_clips_analysis sums to all clips
+        self.assertTrue((reps_pop["n_clips_analysis"].astype(int) >= 1).all())
+        self.assertEqual(int(reps_pop["n_clips_analysis"].astype(int).sum()), int(len(clips_pop)))
+        # sets_present records each rep's clip-set composition
         clips_all = canonical_clips_all()
-        b_ids = set(clips_all.loc[clips_all["set"] != "A", "clip_id"].astype(str))
+        per_rep = clips_all.groupby("rep_id")["set"].apply(lambda s: sorted(set(s.astype(str))))
+        for r in reps_pop.itertuples():
+            self.assertEqual(str(r.sets_present), "+".join(per_rep[str(r.rep_id)]))
+
+    def test_clean_and_features_cover_both_sets(self):
+        clips_all = canonical_clips_all()
+        all_ids = set(clips_all["clip_id"].astype(str))
+        b_ids = set(clips_all.loc[clips_all["set"] == "B", "clip_id"].astype(str))
+        a_ids = set(clips_all.loc[clips_all["set"] == "A", "clip_id"].astype(str))
         self.assertGreater(len(b_ids), 0)
-        for name, path, col in self.ANALYTIC_TABLES:
-            if not path.is_file():
-                continue
-            if col is None:
-                # q1 rows carry rep_id + role only: every rep must have an A clip
-                reps_here = set(pd.read_parquet(path, columns=["rep_id"])["rep_id"].astype(str))
-                reps_a = set(canonical_a()[1]["rep_id"].astype(str))
-                self.assertTrue(reps_here.issubset(reps_a),
-                                f"{name}: rep without an A clip")
-                continue
-            ids = set(pd.read_parquet(path, columns=[col])[col].astype(str))
-            self.assertEqual(ids & b_ids, set(), f"{name}: holds a clip whose canonical set != A")
-            self.assertTrue(ids.issubset(a_ids), f"{name}: holds an unexpected clip id")
+        # clean_trajectories now covers every canonical clip (both sets)
+        clean_ids = set(pd.read_parquet(CLEAN, columns=["clip_id"])["clip_id"].astype(str))
+        self.assertEqual(clean_ids, all_ids)
+        # features now includes B clips (set B is no longer excluded)
+        f_ids = set(pd.read_parquet(FEATURES, columns=["clip_id"])["clip_id"].astype(str))
+        self.assertTrue(f_ids.issubset(all_ids), "features holds an unexpected clip id")
+        self.assertGreater(len(f_ids & b_ids), 0, "features holds no B clip (full data not applied)")
+        self.assertGreater(len(f_ids & a_ids), 0, "features holds no A clip")
         for path in (Q1_THR, Q1_CURVES):
             self.assertTrue(path.is_file(), f"missing {path}")
 
-    def test_mixed_rep_keeps_its_a_clip_only(self):
+    def test_mixed_rep_keeps_both_clips_in_clean(self):
         clips_all = canonical_clips_all()
         per_rep = clips_all.groupby("rep_id")["set"].apply(lambda s: sorted(set(s.astype(str))))
         mixed = sorted(rid for rid, s in per_rep.items()
                        if "A" in s and any(v != "A" for v in s))
         self.assertGreater(len(mixed), 0, "no mixed rep in the canonical tables")
-        f = pd.read_parquet(FEATURES, columns=["clip_id", "rep_id"])
-        o = pd.read_parquet(OUTCOMES, columns=["clip_id", "rep_id"])
-        reps_a = set(canonical_a()[1]["rep_id"].astype(str))
+        clean = pd.read_parquet(CLEAN, columns=["clip_id", "rep_id"])
+        clean_by_rep = clean.groupby("rep_id")["clip_id"].apply(lambda s: set(s.astype(str)))
         for rid in mixed:
-            if rid not in reps_a:
-                continue
             a_ids = set(clips_all.loc[(clips_all["rep_id"] == rid) & (clips_all["set"] == "A"),
                                       "clip_id"].astype(str))
             b_ids = set(clips_all.loc[(clips_all["rep_id"] == rid) & (clips_all["set"] != "A"),
                                       "clip_id"].astype(str))
             self.assertGreater(len(b_ids), 0)
-            for tbl, nm in ((f, "features"), (o, "outcomes")):
-                got = set(tbl.loc[tbl["rep_id"].astype(str) == rid, "clip_id"].astype(str))
-                self.assertTrue(got.issubset(a_ids), f"{nm}: mixed rep {rid} has non-A clip ids {got}")
-                self.assertEqual(got & b_ids, set(), f"{nm}: mixed rep {rid} keeps a B clip id")
+            got = clean_by_rep.get(str(rid), set())
+            self.assertEqual(got, a_ids | b_ids,
+                             f"clean: mixed rep {rid} does not keep both its A and B clips")
 
     def test_numbers_population_block(self):
         numbers = json.loads(NUMBERS.read_text(encoding="utf-8"))
@@ -3502,8 +3503,8 @@ class TestAnalysisPopulation(unittest.TestCase):
         self.assertEqual(numbers["population"], rec)
         qc = json.loads(QC_REPORT.read_text(encoding="utf-8"))
         self.assertEqual(qc["population"], rec)
-        self.assertEqual(numbers["population"]["set"], "A")
-        self.assertEqual(numbers["population"]["id"], "set_A_clips")
+        self.assertEqual(numbers["population"]["set"], "A+B")
+        self.assertEqual(numbers["population"]["id"], "full_clips")
         self.assertEqual(numbers["population"]["level"], "clip")
         self.assertEqual(numbers["population"]["source"], "src/analysis_population.py")
         self.assertEqual(sorted(numbers["population"]["label_columns"]), ["DL", "OL"])
@@ -3512,38 +3513,32 @@ class TestAnalysisPopulation(unittest.TestCase):
         clips_all = canonical_clips_all()
         reps_all = canonical_reps_all()
         pop = json.loads(NUMBERS.read_text(encoding="utf-8"))["population"]
-        n_clips_a = int((clips_all["set"].astype(str) == "A").sum())
         self.assertEqual(pop["n_clips_all"], int(len(clips_all)))
-        self.assertEqual(pop["n_clips_analysis"], n_clips_a)
-        self.assertEqual(pop["n_clips_excluded"], pop["n_clips_all"] - pop["n_clips_analysis"])
-        self.assertEqual(pop["n_clips_by_set"].get("A"), n_clips_a)
+        self.assertEqual(pop["n_clips_analysis"], int(len(clips_all)))  # full: nothing excluded
+        self.assertEqual(pop["n_clips_excluded"], 0)
+        self.assertEqual(pop["n_clips_by_set"].get("A"),
+                         int((clips_all["set"].astype(str) == "A").sum()))
         self.assertEqual(sum(pop["n_clips_by_set"].values()), pop["n_clips_all"])
-        a_reps = set(clips_all.loc[clips_all["set"].astype(str) == "A", "rep_id"].astype(str))
         self.assertEqual(pop["n_reps_all"], int(len(reps_all)))
-        self.assertEqual(pop["n_reps_analysis"], len(a_reps))
-        self.assertEqual(pop["n_reps_excluded"], pop["n_reps_all"] - pop["n_reps_analysis"])
+        self.assertEqual(pop["n_reps_analysis"], int(len(reps_all)))
+        self.assertEqual(pop["n_reps_excluded"], 0)
         cs = pop["n_reps_by_clip_sets"]
-        self.assertEqual(cs["A_only"] + cs["mixed_A_and_B"], pop["n_reps_analysis"])
         self.assertEqual(cs["A_only"] + cs["mixed_A_and_B"] + cs["B_only"], pop["n_reps_all"])
         per_rep = clips_all.groupby("rep_id")["set"].apply(lambda s: set(s.astype(str)))
         n_mixed = int(sum(1 for s in per_rep if "A" in s and len(s) > 1))
         self.assertEqual(cs["mixed_A_and_B"], n_mixed)
-        self.assertEqual(pop["n_reps_kept_with_B_clip_dropped"], n_mixed)
-        mixed_reps = set(per_rep[per_rep.map(lambda s: "A" in s and len(s) > 1)].index.tolist())
-        mixed_clips = clips_all[clips_all["rep_id"].isin(mixed_reps)]
-        self.assertEqual(pop["n_clips_excluded_from_mixed_reps"],
-                         int(len(mixed_clips)) - int((mixed_clips["set"] == "A").sum()))
+        self.assertEqual(pop["n_reps_kept_with_B_clip_dropped"], 0)  # full: no B clip dropped
+        self.assertEqual(pop["n_clips_excluded_from_mixed_reps"], 0)
         # role blocks: labelled counts from the reps table, sums add up
         rp = reps_all.set_index("rep_id")
         for role, col in pop["label_columns"].items():
             d = pop["by_role"][role]
             self.assertEqual(d["n_reps_all"], pop["n_reps_all"])
             self.assertEqual(d["n_reps_analysis"], pop["n_reps_analysis"])
-            self.assertEqual(d["n_reps_excluded"], pop["n_reps_excluded"])
+            self.assertEqual(d["n_reps_excluded"], 0)
             self.assertEqual(d["labelled_all"], int(rp[col].notna().sum()))
-            self.assertEqual(d["labelled_analysis"],
-                             int(rp.loc[rp.index.isin(a_reps), col].notna().sum()))
-            self.assertEqual(d["labelled_excluded"], d["labelled_all"] - d["labelled_analysis"])
+            self.assertEqual(d["labelled_analysis"], int(rp[col].notna().sum()))
+            self.assertEqual(d["labelled_excluded"], 0)
             self.assertEqual(d["labelled_analysis"] + d["unlabelled_analysis"], d["n_reps_analysis"])
             if d["n_reps_analysis"]:
                 self.assertAlmostEqual(d["share_labelled_analysis"],
@@ -3554,11 +3549,12 @@ class TestAnalysisPopulation(unittest.TestCase):
         # per-period sums add up to the overall totals
         bp = pop["by_period"]
         self.assertEqual(sum(v["n_clips_all"] for v in bp.values()), pop["n_clips_all"])
-        self.assertEqual(sum(v["n_clips_A"] for v in bp.values()), pop["n_clips_analysis"])
-        self.assertEqual(sum(v["n_clips_excluded"] for v in bp.values()), pop["n_clips_excluded"])
+        self.assertEqual(sum(v["n_clips_A"] for v in bp.values()), pop["n_clips_by_set"]["A"])
+        self.assertEqual(sum(v["n_clips_B"] for v in bp.values()), pop["n_clips_by_set"]["B"])
+        self.assertEqual(sum(v["n_clips_excluded"] for v in bp.values()), 0)
         self.assertEqual(sum(v["n_reps_all"] for v in bp.values()), pop["n_reps_all"])
         self.assertEqual(sum(v["n_reps_analysis"] for v in bp.values()), pop["n_reps_analysis"])
-        self.assertEqual(sum(v["n_reps_excluded"] for v in bp.values()), pop["n_reps_excluded"])
+        self.assertEqual(sum(v["n_reps_excluded"] for v in bp.values()), 0)
         for period, v in bp.items():
             for role in ("OL", "DL"):
                 rd = v["by_role"][role]
@@ -3568,14 +3564,13 @@ class TestAnalysisPopulation(unittest.TestCase):
         self.assertEqual(sum(v["n_clips_B"] for v in bp.values()),
                          int((clips_all["set"].astype(str) == "B").sum()))
 
-    def test_analytic_denominators_are_a_only(self):
+    def test_analytic_denominators_are_full(self):
         pop = json.loads(NUMBERS.read_text(encoding="utf-8"))["population"]
         nums = json.loads(NUMBERS.read_text(encoding="utf-8"))
         f_in = nums["features"]["inputs"]
         self.assertEqual(f_in["n_clips"], pop["n_clips_analysis"])
         self.assertEqual(f_in["n_reps"], pop["n_reps_analysis"])
-        self.assertEqual(set(nums["features"]["body3d_coverage"]["by_set"].keys()),
-                         {AP_MOD.ANALYSIS_SET})
+        self.assertEqual(set(nums["features"]["body3d_coverage"]["by_set"].keys()), {"A", "B"})
         self.assertEqual(nums["features"]["body3d_coverage"]["n_clips_total"],
                          pop["n_clips_analysis"])
         q1_in = nums["q1_baseline"]["inputs"]
@@ -3587,13 +3582,38 @@ class TestAnalysisPopulation(unittest.TestCase):
         self.assertEqual(nums["q1_baseline"]["population"], pop)
         self.assertEqual(nums["preprocess"]["drops"]["n_reps_total"], pop["n_reps_analysis"])
 
+    def test_set_a_mode_still_reachable(self):
+        """The D37 set-A rule is kept switchable: flipping the mode restores A-only behaviour."""
+        clips_all = canonical_clips_all()
+        reps_all = canonical_reps_all()
+        saved = AP_MOD.POPULATION_MODE
+        try:
+            AP_MOD.POPULATION_MODE = "set_A"
+            rec = AP_MOD.population_record(clips_all, reps_all)
+            self.assertEqual(rec["id"], "set_A_clips")
+            self.assertEqual(rec["set"], "A")
+            n_a = int((clips_all["set"].astype(str) == "A").sum())
+            self.assertEqual(rec["n_clips_analysis"], n_a)
+            self.assertGreater(rec["n_clips_excluded"], 0)
+            a_reps = set(clips_all.loc[clips_all["set"].astype(str) == "A",
+                                       "rep_id"].astype(str))
+            self.assertEqual(rec["n_reps_analysis"], len(a_reps))
+            self.assertGreater(rec["n_reps_excluded"], 0)
+            self.assertEqual(rec["n_reps_kept_with_B_clip_dropped"],
+                             rec["n_reps_by_clip_sets"]["mixed_A_and_B"])
+            self.assertGreater(rec["n_reps_kept_with_B_clip_dropped"], 0)
+            clips_a, reps_a = AP_MOD.filter_population(clips_all, reps_all)
+            self.assertEqual(set(clips_a["set"].astype(str).unique()), {"A"})
+        finally:
+            AP_MOD.POPULATION_MODE = saved
+
     def test_docs_record_the_decision(self):
         notes = (REPO / "DATA_NOTES.md").read_text(encoding="utf-8")
-        self.assertIn("D37", notes)
+        self.assertIn("D38", notes)
         numbers = json.loads(NUMBERS.read_text(encoding="utf-8"))
         self.assertEqual(numbers["population"]["id"], AP_MOD.POPULATION_ID)
         rep = (OUT / "audit_report.md").read_text(encoding="utf-8")
-        self.assertIn("Analysis population (decision 2026-12-18)", rep)
+        self.assertIn("Analysis population (decision 2026-12-21)", rep)
         # the audit still carries the A-vs-B comparison
         self.assertIn("set A", rep)
         self.assertIn("set B", rep)
@@ -3604,8 +3624,8 @@ class TestAnalysisPopulation(unittest.TestCase):
         plan = (REPO / "analysis_plan.md").read_text(encoding="utf-8")
         head = "\n".join(plan.splitlines()[:40])
         self.assertIn("Amendment", head, "analysis_plan.md has no dated Amendment note at the top")
-        self.assertIn("2026-12-18", head, "the amendment is not dated 2026-12-18")
-        self.assertIn("set A", head, "the amendment does not state the set A population")
+        self.assertIn("2026-12-21", head, "the amendment is not dated 2026-12-21")
+        self.assertIn("full data", head, "the amendment does not state the full-data population")
 
 
 class TestEncodingSafety(unittest.TestCase):
@@ -3842,10 +3862,10 @@ class TestPhase4(unittest.TestCase):
         self.assertLessEqual(stability, 1.0)
         self.assertGreater(dwell, 1.0)
 
-    def test_sequence_assembly_is_set_a_only(self):
+    def test_sequence_assembly_is_full_data(self):
         m = _load_f05()
         seqs, population, meta = m.build_sequences()
-        self.assertEqual(population["set"], "A")
+        self.assertEqual(population["set"], "A+B")
         self.assertGreater(len(seqs["OL"]), 0)
         self.assertGreater(len(seqs["DL"]), 0)
         # every sequence has the expected feature width and >= 2 bins

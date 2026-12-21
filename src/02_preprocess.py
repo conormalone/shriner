@@ -4,13 +4,13 @@ bone-length diagnostic, Butterworth smoothing, drop rule, QC report.
 
 Reads the Phase 0 canonical tables (read-only) and writes
 
-    artifacts/clean_trajectories.parquet   (analysis population = set A clips, no rows dropped)
+    artifacts/clean_trajectories.parquet   (the analysis population, no rows dropped)
     artifacts/qc_report.json
     outputs/numbers.json                   (adds "preprocess" + "population", keeps the rest)
 
-Analysis population: clip-level set A only (`src/analysis_population.py`, D37).  The
-confidence cutoffs, the smoothing-cutoff table, the drop rule and every count below
-are computed on that population.
+Analysis population: full data (both sets A and B) by default; set-A switchable
+(`src/analysis_population.py`, D37/D38).  The confidence cutoffs, the smoothing-cutoff table,
+the drop rule and every count below are computed on that population.
 
 See PHASE1_SPEC.md.  Raw data is read-only.  No randomness is used (seed 42 recorded).
 Windows-safe: pathlib only, `resource` imported inside try/except.
@@ -68,7 +68,7 @@ DROP_MISSING_SHARE = 0.30
 
 CUTOFF_RULE = (
     "cutoff per source = np.quantile(finite conf, 0.01, linear) over that source's finite conf "
-    "over the canonical rows of the analysis population (set A clips; not a fixed number)"
+    "over the canonical rows of the analysis population (the current population; not a fixed number)"
 )
 SELECTION_RULE = (
     "tested cutoffs = [8, 12, 16] Hz; a cutoff passes if the median per-series contact-window peak "
@@ -736,7 +736,7 @@ def main():
     t0 = time.time()
     no_stamp = "--no-stamp" in sys.argv
     clips, reps, kp2d, kp3d = load_small()
-    # analysis population: set A clips only (single source of truth: analysis_population.py)
+    # analysis population (single source of truth: analysis_population.py)
     population = analysis_population.population_record(clips, reps)
     clips, reps = analysis_population.filter_population(clips, reps)
     clip_ids_a = clips["clip_id"].astype(str).tolist()
@@ -1022,17 +1022,24 @@ def main():
         ),
     }
 
+    if population["id"] == "full_clips":
+        reps_note = ("nothing excluded; reps by their clip sets: "
+                     f"A-only {population['n_reps_by_clip_sets']['A_only']}, mixed "
+                     f"{population['n_reps_by_clip_sets']['mixed_A_and_B']}, B-only "
+                     f"{population['n_reps_by_clip_sets']['B_only']}")
+    else:
+        reps_note = (f"excluded {population['n_reps_excluded']}: "
+                     f"A-only {population['n_reps_by_clip_sets']['A_only']}, mixed "
+                     f"{population['n_reps_by_clip_sets']['mixed_A_and_B']}, B-only "
+                     f"{population['n_reps_by_clip_sets']['B_only']}")
     qc_notes = [
         (f"Population = {population['rule']} (id {population['id']}, source "
          f"{population['source']}); clips {population['n_clips_analysis']}/"
          f"{population['n_clips_all']}, reps {population['n_reps_analysis']}/"
-         f"{population['n_reps_all']} (excluded {population['n_reps_excluded']}: "
-         f"A-only {population['n_reps_by_clip_sets']['A_only']}, mixed "
-         f"{population['n_reps_by_clip_sets']['mixed_A_and_B']}, B-only "
-         f"{population['n_reps_by_clip_sets']['B_only']}). Every number in this block is "
+         f"{population['n_reps_all']} ({reps_note}). Every number in this block is "
          "computed on that population."),
-        (f"Confidence cutoff = 1st percentile of finite conf per source, computed on the set A "
-         f"population rows: 2d {cutoffs['2d']:.6f} "
+        (f"Confidence cutoff = 1st percentile of finite conf per source, computed on the "
+         f"analysis population rows: 2d {cutoffs['2d']:.6f} "
          f"(n_finite={conf_blocks['2d']['n_finite_conf']}/{conf_blocks['2d']['n_rows']} rows), "
          f"3d {cutoffs['3d']:.6f} (n_finite={conf_blocks['3d']['n_finite_conf']}/{conf_blocks['3d']['n_rows']} rows); "
          "thresholds computed at runtime, not fixed."),

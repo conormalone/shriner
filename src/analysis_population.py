@@ -1,26 +1,65 @@
 #!/usr/bin/env python3
 """analysis_population.py -- single source of truth for the analysis population.
 
-Decision (Conor, 2026-12-18): the analysis population is **clip-level set A only**
-(`clips.set == "A"`).  A rep is in the population iff it has at least one A clip;
-a mixed rep (clips in both A and B) keeps its A clip(s) and loses its B clip(s);
-a rep with only B clips drops out.  Set B stays in the canonical tables and in the
-Phase 0 audit's A-vs-B comparison; it enters no analytic artefact or number.
+Population modes (one-line switch, see POPULATION_MODE below):
 
-Nothing in here hardcodes a count: every number is derived from the canonical
-clips/reps tables passed in.  See DATA_NOTES.md D37 and POPULATION_A_SPEC.md.
+- "full" (current, Conor 2026-12-21): the analysis population is the **full data** --
+  every canonical clip and every rep, both sets A and B.  Nothing is excluded.
+- "set_A" (D37, Conor 2026-12-18): the analysis population is **clip-level set A only**
+  (`clips.set == "A"`).  A rep is in the population iff it has at least one A clip; a
+  mixed rep (clips in A and B) keeps its A clip(s) and loses its B clip(s); a rep with
+  only B clips drops out.  Set B stays in the canonical tables and in the Phase 0 audit's
+  A-vs-B comparison; it enters no analytic artefact or number.  See POPULATION_A_SPEC.md.
+
+The set-A rule code is kept intact and reachable by setting POPULATION_MODE = "set_A"
+(no re-derivation needed).  Nothing in here hardcodes a count: every number is derived
+from the canonical clips/reps tables passed in.  See DATA_NOTES.md D37/D38 and
+POPULATION_A_SPEC.md.
 """
 from __future__ import annotations
 
 import pandas as pd
 
-ANALYSIS_SET = "A"
-POPULATION_ID = "set_A_clips"
-POPULATION_RULE = (
-    "analysis population = clips whose canonical set column equals \"A\"; a rep is in the "
-    "population iff it has at least one A clip; a mixed rep (clips in A and B) keeps its A "
-    "clip(s) and its B clip(s) are excluded, and a rep with no A clip is excluded"
-)
+# ---------------------------------------------------------------------------
+# One-line switch: "full" (both sets A and B) or "set_A" (clip-level set A only).
+# To restore the D37 set-A population, change POPULATION_MODE to "set_A" and re-run
+# 01 -> 04.  ANALYSIS_SET and the set_A branches below are unchanged from D37.
+# ---------------------------------------------------------------------------
+POPULATION_MODE = "full"
+
+ANALYSIS_SET = "A"      # the single set used when POPULATION_MODE == "set_A"
+
+
+def _analysis_sets():
+    """Set of clip-set codes that define the analysis population for the current mode."""
+    if POPULATION_MODE == "full":
+        return {"A", "B"}
+    return {ANALYSIS_SET}
+
+
+def _population_id():
+    return "full_clips" if POPULATION_MODE == "full" else "set_A_clips"
+
+
+def _population_set():
+    return "A+B" if POPULATION_MODE == "full" else ANALYSIS_SET
+
+
+def _population_rule():
+    if POPULATION_MODE == "full":
+        return ("analysis population = all clips (both sets A and B); every rep with at least "
+                "one clip is in the population and no clip of any set is excluded")
+    return ("analysis population = clips whose canonical set column equals \"A\"; a rep is in "
+            "the population iff it has at least one A clip; a mixed rep (clips in A and B) keeps "
+            "its A clip(s) and its B clip(s) are excluded, and a rep with no A clip is excluded")
+
+
+# Module-level names (kept for the D37 spec contract and for direct reads); they reflect the
+# import-time default mode.  `population_record` derives id/set/rule from the *current*
+# POPULATION_MODE at call time, so a runtime mode flip stays consistent.
+POPULATION_ID = _population_id()
+POPULATION_SET = _population_set()
+POPULATION_RULE = _population_rule()
 POPULATION_SOURCE = "src/analysis_population.py"
 
 LABEL_COLUMNS = {"OL": "win_offense", "DL": "win_defense"}
@@ -42,49 +81,54 @@ def _share(num: int, den: int):
 
 
 def filter_clips(clips: pd.DataFrame) -> pd.DataFrame:
-    """Clips of the analysis set, ids as str, sorted by clip_id, index reset."""
+    """Clips of the analysis population, ids as str, sorted by clip_id, index reset.
+
+    In "full" mode this is every canonical clip (both sets); in "set_A" mode it is the
+    clips whose canonical set equals ANALYSIS_SET.
+    """
     _require(clips, ["clip_id", "rep_id", "set"], "clips table")
     out = clips.copy()
     out["set"] = out["set"].astype(str)
-    out = out[out["set"] == ANALYSIS_SET].copy()
+    analysis_sets = _analysis_sets()
+    out = out[out["set"].isin(analysis_sets)].copy()
     out["clip_id"] = out["clip_id"].astype(str)
     out["rep_id"] = out["rep_id"].astype(str)
     return out.sort_values("clip_id").reset_index(drop=True)
 
 
 def filter_population(clips: pd.DataFrame, reps: pd.DataFrame):
-    """Return (clips_a, reps_a) for the analysis population.
+    """Return (clips_pop, reps_pop) for the analysis population.
 
-    clips_a = filter_clips(clips).  reps_a = reps restricted to rep_ids present in
-    clips_a, sorted by rep_id, index reset, canonical columns untouched plus
+    clips_pop = filter_clips(clips).  reps_pop = reps restricted to rep_ids present in
+    clips_pop, sorted by rep_id, index reset, canonical columns untouched plus
     n_clips_analysis, n_clips_pose_analysis and sets_present.  The canonical
     n_clips / n_clips_pose columns are left as they are.
     """
     _require(clips, ["clip_id", "rep_id", "set", "pose_first_frame"], "clips table")
     _require(reps, ["rep_id"], "reps table")
-    clips_a = filter_clips(clips)
+    clips_pop = filter_clips(clips)
 
     all_clips = clips.copy()
     all_clips["clip_id"] = all_clips["clip_id"].astype(str)
     all_clips["rep_id"] = all_clips["rep_id"].astype(str)
     all_clips["set"] = all_clips["set"].astype(str)
 
-    a_n = clips_a.groupby("rep_id")["clip_id"].nunique()
-    a_pose = clips_a.assign(_pose=clips_a["pose_first_frame"].notna())
-    a_pose_n = a_pose.groupby("rep_id")["_pose"].sum()
+    pop_n = clips_pop.groupby("rep_id")["clip_id"].nunique()
+    pop_pose = clips_pop.assign(_pose=clips_pop["pose_first_frame"].notna())
+    pop_pose_n = pop_pose.groupby("rep_id")["_pose"].sum()
     sets_present = all_clips.groupby("rep_id")["set"].apply(
         lambda s: "+".join(sorted(set(str(v) for v in s)))
     )
 
-    keep = set(clips_a["rep_id"].unique().tolist())
+    keep = set(clips_pop["rep_id"].unique().tolist())
     out = reps.copy()
     out["rep_id"] = out["rep_id"].astype(str)
     out = out[out["rep_id"].isin(keep)].copy()
-    out["n_clips_analysis"] = out["rep_id"].map(a_n).fillna(0).astype("int64")
-    out["n_clips_pose_analysis"] = out["rep_id"].map(a_pose_n).fillna(0).astype("int64")
+    out["n_clips_analysis"] = out["rep_id"].map(pop_n).fillna(0).astype("int64")
+    out["n_clips_pose_analysis"] = out["rep_id"].map(pop_pose_n).fillna(0).astype("int64")
     out["sets_present"] = out["rep_id"].map(sets_present).fillna("")
     out = out.sort_values("rep_id").reset_index(drop=True)
-    return clips_a, out
+    return clips_pop, out
 
 
 def _rep_sets(clips: pd.DataFrame) -> pd.DataFrame:
@@ -111,22 +155,30 @@ def population_record(clips: pd.DataFrame, reps: pd.DataFrame) -> dict:
     rp["rep_id"] = rp["rep_id"].astype(str)
     rp["period"] = rp["period"].astype(str)
 
-    rep_sets = _rep_sets(cl)
-    a_reps = sorted([r for r, s in rep_sets.items() if ANALYSIS_SET in s])
-    a_rep_set = set(a_reps)
-    a_only = sorted([r for r in a_reps if set(rep_sets[r]) == {ANALYSIS_SET}])
-    mixed = sorted([r for r in a_reps if len(set(rep_sets[r])) > 1])
-    b_only = sorted([r for r, s in rep_sets.items() if ANALYSIS_SET not in s])
+    analysis_sets = _analysis_sets()
+    full = (POPULATION_MODE == "full")
 
-    a_clips = cl[cl["set"] == ANALYSIS_SET]
-    b_clips = cl[cl["set"] == "B"]
+    rep_sets = _rep_sets(cl)
+
+    # in-population reps: >= 1 clip whose set is in the analysis sets
+    in_pop = sorted([r for r, s in rep_sets.items() if any(x in analysis_sets for x in s)])
+    in_pop_set = set(in_pop)
+
+    # composition buckets over every rep that has clips (descriptive of the canonical data;
+    # the same in both modes -- the data has only sets A and B)
+    a_only = sorted([r for r, s in rep_sets.items() if set(s) == {ANALYSIS_SET}])
+    mixed = sorted([r for r, s in rep_sets.items() if len(set(s)) > 1])
+    b_only = sorted([r for r, s in rep_sets.items() if set(s) == {"B"}])
+
+    analysis_clips = cl[cl["set"].isin(analysis_sets)]
+    excluded_clips = cl[~cl["set"].isin(analysis_sets)]
     mixed_set = set(mixed)
-    n_clips_excluded_from_mixed = int(cl["rep_id"].isin(mixed_set).sum() - a_clips["rep_id"].isin(mixed_set).sum())
+    n_clips_excluded_from_mixed = int(excluded_clips["rep_id"].isin(mixed_set).sum())
 
     n_clips_all = int(len(cl))
-    n_clips_analysis = int(len(a_clips))
+    n_clips_analysis = int(len(analysis_clips))
     n_reps_all = int(len(rp))
-    n_reps_analysis = int(len(a_reps))
+    n_reps_analysis = int(len(in_pop))
 
     def _role_block(role: str, mask_rp: pd.Series, mask_a: pd.Series) -> dict:
         col = LABEL_COLUMNS[role]
@@ -147,7 +199,7 @@ def population_record(clips: pd.DataFrame, reps: pd.DataFrame) -> dict:
         }
 
     by_role = {
-        role: _role_block(role, pd.Series(True, index=rp.index), rp["rep_id"].isin(a_rep_set))
+        role: _role_block(role, pd.Series(True, index=rp.index), rp["rep_id"].isin(in_pop_set))
         for role in ROLES
     }
 
@@ -156,10 +208,11 @@ def population_record(clips: pd.DataFrame, reps: pd.DataFrame) -> dict:
     for period in periods:
         cp = cl[cl["period"] == period]
         rpp = rp[rp["period"] == period]
-        a_mask = rpp["rep_id"].isin(a_rep_set)
+        a_mask = rpp["rep_id"].isin(in_pop_set)
         n_clips_p_all = int(len(cp))
-        n_clips_p_a = int((cp["set"] == ANALYSIS_SET).sum())
-        n_clips_p_b = int((cp["set"] == "B").sum())
+        n_clips_p_A = int((cp["set"] == ANALYSIS_SET).sum())
+        n_clips_p_B = int((cp["set"] == "B").sum())
+        n_clips_p_analysis = int(cp["set"].isin(analysis_sets).sum())
         n_reps_p_all = int(len(rpp))
         n_reps_p_a = int(a_mask.sum())
         role_period = {}
@@ -175,9 +228,9 @@ def population_record(clips: pd.DataFrame, reps: pd.DataFrame) -> dict:
             }
         by_period[period] = {
             "n_clips_all": n_clips_p_all,
-            "n_clips_A": n_clips_p_a,
-            "n_clips_B": n_clips_p_b,
-            "n_clips_excluded": n_clips_p_all - n_clips_p_a,
+            "n_clips_A": n_clips_p_A,
+            "n_clips_B": n_clips_p_B,
+            "n_clips_excluded": n_clips_p_all - n_clips_p_analysis,
             "n_reps_all": n_reps_p_all,
             "n_reps_analysis": n_reps_p_a,
             "n_reps_excluded": n_reps_p_all - n_reps_p_a,
@@ -185,14 +238,14 @@ def population_record(clips: pd.DataFrame, reps: pd.DataFrame) -> dict:
         }
 
     both_labelled = int(
-        (rp.loc[rp["rep_id"].isin(a_rep_set), "win_offense"].notna()
-         & rp.loc[rp["rep_id"].isin(a_rep_set), "win_defense"].notna()).sum())
+        (rp.loc[rp["rep_id"].isin(in_pop_set), "win_offense"].notna()
+         & rp.loc[rp["rep_id"].isin(in_pop_set), "win_defense"].notna()).sum())
 
     return {
-        "id": POPULATION_ID,
-        "set": ANALYSIS_SET,
+        "id": _population_id(),
+        "set": _population_set(),
         "level": "clip",
-        "rule": POPULATION_RULE,
+        "rule": _population_rule(),
         "source": POPULATION_SOURCE,
         "n_clips_all": n_clips_all,
         "n_clips_by_set": {k: int(v) for k, v in sorted(cl["set"].value_counts().items())},
@@ -206,7 +259,7 @@ def population_record(clips: pd.DataFrame, reps: pd.DataFrame) -> dict:
             "mixed_A_and_B": int(len(mixed)),
             "B_only": int(len(b_only)),
         },
-        "n_reps_kept_with_B_clip_dropped": int(len(mixed)),
+        "n_reps_kept_with_B_clip_dropped": int(len(mixed)) if not full else 0,
         "n_clips_excluded_from_mixed_reps": n_clips_excluded_from_mixed,
         "by_period": by_period,
         "by_role": by_role,

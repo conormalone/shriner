@@ -1,12 +1,10 @@
 # Analysis plan — Q1 static contact baseline
 
-> **Amendment (2026-12-18, D37) — analysis population restricted to clip-level set A.** Per Conor's
-> decision of 2026-12-18 ("Restrict to just A please"), the analysis population is clip-level set A
-> only (`clips.set == "A"`). A rep is in the population iff it has at least one A clip; a mixed rep
-> (clips in both sets) keeps its A clip(s) and is averaged over them; a B-only rep is excluded.
-> Set B is kept for the Phase 0 audit only, as an audit-only comparison — it is not cleaned,
-> feature-built or modelled. Every Q1 denominator below is A-only. See `DATA_NOTES.md` D37 and
-> `POPULATION_A_SPEC.md`.
+> **Amendment (2026-12-21, D38) — analysis population = full data (both sets A and B).** Per Conor's
+> decision of 2026-12-21, the analysis population is the full data: every canonical clip and rep of
+> both sets. The earlier clip-level set-A restriction (D37, 2026-12-18, "Restrict to just A please")
+> is deferred and remains switchable in `src/analysis_population.py` (`POPULATION_MODE`). Every Q1
+> denominator below is the full-data population. See `DATA_NOTES.md` D37/D38 and `POPULATION_A_SPEC.md`.
 
 Written 2026-12-16 by the PM, **before the run**. Implements `TASK.md` step 3. Any deviation from
 this page goes in `DATA_NOTES.md` with its reason.

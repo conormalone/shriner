@@ -1127,12 +1127,21 @@ def write_feature_definitions(path, meta, cutoff_hz, cutoff_source, defs, covera
     lines.append(f"- Generated at (UTC): {meta.get('generated_at_utc') if meta.get('generated_at_utc') else 'none'}")
     lines.append(f"- Body3d smoothing cutoff: {cutoff_hz} Hz (source: {cutoff_source})")
     if population:
-        lines.append(
-            f"- Analysis population: set A clips only (`{population['id']}`, rule in "
-            f"`{population['source']}`): {population['n_clips_analysis']} clips of "
-            f"{population['n_clips_all']} all, {population['n_reps_analysis']} reps in of "
-            f"{population['n_reps_all']} all; every coverage denominator below is the set A "
-            "row count.")
+        if analysis_population.POPULATION_MODE == "full":
+            pop_line = (
+                f"- Analysis population: full data (both sets A and B, `{population['id']}`, rule "
+                f"in `{population['source']}`): {population['n_clips_analysis']} clips of "
+                f"{population['n_clips_all']} all, {population['n_reps_analysis']} reps in of "
+                f"{population['n_reps_all']} all; every coverage denominator below is the "
+                "full-data row count.")
+        else:
+            pop_line = (
+                f"- Analysis population: set A clips only (`{population['id']}`, rule in "
+                f"`{population['source']}`): {population['n_clips_analysis']} clips of "
+                f"{population['n_clips_all']} all, {population['n_reps_analysis']} reps in of "
+                f"{population['n_reps_all']} all; every coverage denominator below is the set A "
+                "row count.")
+        lines.append(pop_line)
     lines.append("- Coverage numbers in this file come from the run that wrote it; re-running on a "
                  "different body3d root updates the coverage table.")
     lines.append("")
@@ -1263,7 +1272,7 @@ def main():
     clips["rep_id"] = clips["rep_id"].astype(str)
     reps = pd.read_parquet(ART / "reps.parquet")
     reps["rep_id"] = reps["rep_id"].astype(str)
-    # analysis population: set A clips only (single source of truth: analysis_population.py)
+    # analysis population (single source of truth: analysis_population.py)
     population = analysis_population.population_record(clips, reps)
     clips, reps = analysis_population.filter_population(clips, reps)
     clip_ids_a = set(clips["clip_id"].astype(str).tolist())
@@ -1291,7 +1300,7 @@ def main():
     id_closer = 0
     for i, c in clips.iterrows():
         cid = str(c["clip_id"])
-        if cid not in clip_ids_a:  # defensive: clips is the A-only analysis population
+        if cid not in clip_ids_a:  # defensive: clips is the analysis population
             continue
         has_b3d = bool(b3d_root is not None and (b3d_root / f"{cid}.npz").is_file())
         df = pq.read_table(ART / "clean_trajectories.parquet",

@@ -2014,22 +2014,31 @@ def _pct(num, den):
 
 
 def build_population_section(pop):
-    """Markdown section for the analysis-population declaration (decision 2026-12-18)."""
+    """Markdown section for the analysis-population declaration (mode-aware)."""
     L = []
     if not pop:
         return L
-    L.append("## Analysis population (decision 2026-12-18)")
+    full = analysis_population.POPULATION_MODE == "full"
+    L.append(f"## Analysis population (decision {('2026-12-21' if full else '2026-12-18')})")
     L.append("")
     L.append(f"**Rule.** {pop['rule']} (population id `{pop['id']}`, level `{pop['level']}`, "
              f"source `{pop['source']}`).")
     L.append("")
-    L.append("**This audit covers both sets** — every number in sections 1-14 below and under "
-             "`numbers.json[\"audit\"]` is computed on the complete canonical tables (A and B). "
-             "Phase 1-3 (`02_preprocess.py`, `03_features.py`, `04_q1_baseline.py`) and every "
-             "analytic artefact they write use the **analysis population: set A clips only**. "
-             "Set B is kept here for the A-vs-B comparison and enters no analytic artefact.")
+    if full:
+        L.append("**The analysis population is the full data — both sets A and B.** The audit "
+                 "below and Phases 1-3 (`02_preprocess.py`, `03_features.py`, "
+                 "`04_q1_baseline.py`) and every analytic artefact they write use all clips of "
+                 "both sets; no clip or rep is excluded. The set-A-only restriction "
+                 "(D37, 2026-12-18) is deferred per Conor 2026-12-21 and remains switchable in "
+                 "`src/analysis_population.py`.")
+    else:
+        L.append("**This audit covers both sets** — every number in sections 1-14 below and under "
+                 "`numbers.json[\"audit\"]` is computed on the complete canonical tables (A and B). "
+                 "Phase 1-3 (`02_preprocess.py`, `03_features.py`, `04_q1_baseline.py`) and every "
+                 "analytic artefact they write use the **analysis population: set A clips only**. "
+                 "Set B is kept here for the A-vs-B comparison and enters no analytic artefact.")
     L.append("")
-    L.append("| quantity | all sets | set A (analysis) | excluded |")
+    L.append("| quantity | all sets | analysis population | excluded |")
     L.append("|---|---|---|---|")
     L.append(f"| clips | {pop['n_clips_all']} | {pop['n_clips_analysis']} | {pop['n_clips_excluded']} |")
     L.append(f"| reps | {pop['n_reps_all']} | {pop['n_reps_analysis']} | {pop['n_reps_excluded']} |")
@@ -2039,10 +2048,14 @@ def build_population_section(pop):
     cs = pop["n_reps_by_clip_sets"]
     L.append(f"- Reps by their clip sets: A only {cs['A_only']}, mixed A and B "
              f"{cs['mixed_A_and_B']}, B only {cs['B_only']} (of {pop['n_reps_all']}).")
-    L.append(f"- Reps kept with their B clip dropped (mixed reps): "
-             f"{pop['n_reps_kept_with_B_clip_dropped']} / {pop['n_reps_all']}; "
-             f"B clips excluded from those mixed reps: "
-             f"{pop['n_clips_excluded_from_mixed_reps']} / {pop['n_clips_all']}.")
+    if full:
+        L.append("- No clip or rep is excluded: reps kept with a B clip dropped 0, "
+                 "B clips excluded from mixed reps 0.")
+    else:
+        L.append(f"- Reps kept with their B clip dropped (mixed reps): "
+                 f"{pop['n_reps_kept_with_B_clip_dropped']} / {pop['n_reps_all']}; "
+                 f"B clips excluded from those mixed reps: "
+                 f"{pop['n_clips_excluded_from_mixed_reps']} / {pop['n_clips_all']}.")
     L.append("")
     L.append("Labelled reps by role (label = `win_<side>` non-null in `reps.parquet`):")
     L.append("")

@@ -1673,15 +1673,21 @@ def write_md(path, obj):
     if pop:
         cs = pop.get("n_reps_by_clip_sets") or {}
         br = pop.get("by_role") or {}
-        a(f"- analysis population: `{pop.get('id')}` (set {pop.get('set')} clips) — "
-          f"{pop.get('rule')}.")
-        a(f"- clips in the analysis population {pop.get('n_clips_analysis')}/"
-          f"{pop.get('n_clips_all')} all (excluded {pop.get('n_clips_excluded')}); reps "
-          f"{pop.get('n_reps_analysis')}/{pop.get('n_reps_all')} all (excluded "
-          f"{pop.get('n_reps_excluded')}: A-only {cs.get('A_only')}, mixed A and B "
-          f"{cs.get('mixed_A_and_B')}, B-only {cs.get('B_only')}; mixed reps keep their A clip "
-          f"and lose their B clip: {pop.get('n_reps_kept_with_B_clip_dropped')} reps / "
-          f"{pop.get('n_clips_excluded_from_mixed_reps')} clips).")
+        a(f"- analysis population: `{pop.get('id')}` — {pop.get('rule')}.")
+        if pop.get('id') == "full_clips":
+            a(f"- clips in the analysis population {pop.get('n_clips_analysis')}/"
+              f"{pop.get('n_clips_all')} all; reps {pop.get('n_reps_analysis')}/"
+              f"{pop.get('n_reps_all')} all (nothing excluded); reps by their clip sets: "
+              f"A-only {cs.get('A_only')}, mixed A and B {cs.get('mixed_A_and_B')}, B-only "
+              f"{cs.get('B_only')}.")
+        else:
+            a(f"- clips in the analysis population {pop.get('n_clips_analysis')}/"
+              f"{pop.get('n_clips_all')} all (excluded {pop.get('n_clips_excluded')}); reps "
+              f"{pop.get('n_reps_analysis')}/{pop.get('n_reps_all')} all (excluded "
+              f"{pop.get('n_reps_excluded')}: A-only {cs.get('A_only')}, mixed A and B "
+              f"{cs.get('mixed_A_and_B')}, B-only {cs.get('B_only')}; mixed reps keep their A clip "
+              f"and lose their B clip: {pop.get('n_reps_kept_with_B_clip_dropped')} reps / "
+              f"{pop.get('n_clips_excluded_from_mixed_reps')} clips).")
         for role in ROLES:
             d = br.get(role) or {}
             a(f"- {role} labelled reps: {d.get('labelled_analysis')}/{d.get('n_reps_analysis')} "
@@ -2865,7 +2871,7 @@ def main():
                            f"required columns: {miss_out}. Set SHRINE_ARTIFACTS (currently {ART}).")
     log(f"[04] canonical clips={len(clips)} reps={len(reps)} features_rows={len(features)} "
         f"outcomes={len(outcomes)}")
-    # analysis population: set A clips only (single source of truth: analysis_population.py)
+    # analysis population (single source of truth: analysis_population.py)
     population = analysis_population.population_record(
         pd.read_parquet(required["clips.parquet"]), pd.read_parquet(required["reps.parquet"]))
     clips, reps = analysis_population.filter_population(clips, reps)

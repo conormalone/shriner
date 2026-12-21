@@ -390,3 +390,37 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
 - Tests: `TestAnalysisPopulation` (new), Phase 1/2/3 expectations derived from the A-only
   population, the e2e synthetic gate asserts audit sees all clips while 02–04 see A only, and
   `TestNoHardcodedCardinality` bans the new count literals (89/54/59/48/41/27) alongside 143/86/114.
+
+## D38 — set-A restriction deferred; working population = full data (2026-12-21)
+
+- Conor (2026-12-21): defer the "analysis population = clip-level set A only" restriction (D37,
+  commit afc3c80). Work on the **full data** (both sets A and B) for now; he may return to set-A
+  later. D37 is therefore deferred, not deleted: the set-A rule and `POPULATION_A_SPEC.md` are kept
+  intact and re-enableable with one line.
+- **Switch:** `src/analysis_population.py` now has `POPULATION_MODE` — `"full"` (default) returns
+  every canonical clip and rep of both sets; `"set_A"` restores the D37 clip-level set-A rule with
+  no re-derivation. `ANALYSIS_SET = "A"`, the `filter_clips`/`filter_population`/`population_record`
+  set-A branches and `POPULATION_A_SPEC.md` are unchanged. `population_record` derives its
+  id (`full_clips` / `set_A_clips`), set (`A+B` / `A`) and rule from the current mode at call time,
+  so the record is always consistent with `POPULATION_MODE`.
+- **What is full-data now:** `clean_trajectories.parquet`, `qc_report.json` preprocess numbers,
+  `features.parquet`, `outcomes.parquet`, `q1_rows_*.parquet`, `q1_thresholds.csv`,
+  `q1_curves.parquet`, `q1_baseline.md`, the plots and the `preprocess`/`features`/`q1_baseline`
+  blocks of `outputs/numbers.json`. Set B is cleaned, feature-built and modelled again. The
+  canonical tables and the Phase 0 audit always covered both sets and are unchanged; the audit
+  report's population section is mode-aware (title "Analysis population (decision 2026-12-21)").
+- **Counts (full data, all derived by `population_record`; no literal in `src/`/`tests/`):**
+  clips 143/143 (A 89 / B 54, excluded 0); reps 86/86 (A-only 50, mixed A and B 9, B-only 27,
+  excluded 0); labelled reps OL 57/57, DL 57/57; both roles labelled 44; clips with `contact_frame`
+  114; reps with a contact clip 78. Mixed reps keep both their A and B clips (no B clip dropped).
+- **Cutoffs recomputed on full data.** Confidence cutoffs are 1st-percentile statistics of the
+  full population (back to the all-sets values: 2D 1.386719, 3D 0.085495); smoothing cutoff still
+  12 Hz; the 2D wrist contact-window drop rule flags 7 of 78 evaluated reps again, so
+  `drop_flag_excluded` removes 42 n3d rows (as in the all-sets D28 run).
+- Q1 effect (same 288 threshold rows, same 72 curves, same 9 robustness variants): feature rows
+  4,390 → 6,298; n3d analysis rows 318 → 468; b3d rows unchanged 6 (one body3d clip, a set-A clip);
+  headline n3d contact values return to the all-sets numbers (e.g. OL wrist_elev −1.103997,
+  OL elbow 90.623045, DL wrist_elev −1.022127).
+- Tests: `TestAnalysisPopulation` rewritten for full data (and keeps a `test_set_a_mode_still_reachable`
+  switchability check); the e2e synthetic gate asserts 02–04 see all clips (both sets) while the
+  audit still sees all clips; `TestNoHardcodedCardinality` bans the same count literals.
