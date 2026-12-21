@@ -1,10 +1,26 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-17 (PM, notebook explicit-path rule D33)
+Last updated: 2026-12-21 (PM, D37 committed + body3d path reconciled; Phase 4 spec written)
 
 ## Phase
 
-- Phase 0 — canonicalize + audit — **DONE** (commit `ab98524`).
+- **Population cycle (D37, 2026-12-18) — analysis population = clip-level set A only.**
+  Conor: "Restrict to just A please" (15:48 GMT). Spec `POPULATION_A_SPEC.md`; rule in
+  `src/analysis_population.py` (single source of truth); 01/02/03/04 load it, `01` writes the
+  top-level `numbers.json["population"]` block and 02/03/04 rewrite it identically (02 also
+  `qc_report.json["population"]`). Canonical tables and the audit stay all-sets (A-vs-B comparison
+  kept, plus an "Analysis population (decision 2026-12-18)" section); every analytic artefact is
+  A-only. Counts: clips 89/143, reps 59/86 (50 A-only + 9 mixed, 27 B-only out), labelled OL
+  48/57, DL 41/57; per period 33/21/0, 14/11/16, 42/27/11. Cutoffs recomputed on A-only: 2D
+  1.597656 (was 1.386719), 3D 0.153137 (was 0.085495), smoothing still 12 Hz; the drop rule now
+  flags 0/53 evaluated reps (was 7/78). Outputs: feature rows 4,390 (was 6,298), n3d Q1 rows 318
+  (was 468), b3d rows 6 (unchanged), 288 thresholds, 72 curves, 9 robustness variants.
+  `outputs/numbers.json` sha256 `8b07711ae07bf3f6c477f5e0cf927128bca7184443ccf5ee70746c50fe0e865b`.
+  Tests: **81/81** (72 before + 9 new: `TestAnalysisPopulation`), incl. the 6-period/1-period
+  e2e synthetic gate (audit sees all clips, 02–04 see A only). Notebooks 01–04 print the
+  POPULATION block. Commit: this cycle (see git log). Body3d root path reconciled 2026-12-21: the mount moved /mnt/project_data/ -> /mnt/projectdata/, so the recorded body3d root in numbers.json (features + q1_baseline) and q1_baseline.md was regenerated to /mnt/projectdata/body3d_sample; only that path string and the candidate list changed, the parquet artefacts are byte-identical. sha256 above is post-reconciliation.
+- Phase 0 — canonicalize + audit — **DONE** (commit `ab98524`); re-run unchanged in the D37 cycle
+  (audit covers both sets; `numbers.json["audit"]` byte-identical).
 - Phase 1 — preprocess (`02`) — **DONE** (commit `cbab104`; 31/31 tests OK).
 - Phase 2 — features (`03`) — **DONE** (2026-12-16, commit on master this cycle; **43/43 tests OK**,
   463 s incl. the 03 determinism rerun). Outputs `artifacts/features.parquet` (6,298 rows × 55 cols),
@@ -83,6 +99,9 @@ Last updated: 2026-12-17 (PM, notebook explicit-path rule D33)
 
 ## Phase 3 facts (from `outputs/numbers.json["q1_baseline"]`, Pi run, 1 body3d clip)
 
+**These are the D28 all-sets facts (143 clips / 86 reps) and are superseded by the D37 population
+cycle — see "Analysis population facts" below for the current numbers.**
+
 - **Inputs:** clips 143, reps 86, feature rows 6,298 (bins 0/2/5: 684 rows, 114 clips), years [2026]
   → one fold, no held-out year (D12); labelled reps OL 57/86, DL 57/86; label mapping
   PROVISIONAL_P1_v1. body3d root `/mnt/project_data/body3d_sample`: **1/143 clips** (the Pi has
@@ -118,6 +137,52 @@ Last updated: 2026-12-17 (PM, notebook explicit-path rule D33)
   `q1_baseline.md` (D31).
 - **Runtime:** 400.8 s, peak RSS 720 MB (170 s fitting + 225 s robustness). Tests incl. 04
   determinism rerun; notebook 04 runs end-to-end (`DONE — Phase 3 complete`).
+
+## Analysis population facts (D37, Pi run 2026-12-18, set A clips only)
+
+- **Declaration** (`outputs/numbers.json["population"]`, `qc_report.json["population"]`): id
+  `set_A_clips`, level `clip`, set `A`, rule quoted in every report.
+- **Population:** clips 89/143 (A 89 / B 54; excluded 54); reps 59/86 (excluded 27: 50 A-only +
+  9 mixed + 27 B-only), mixed reps kept with their B clip dropped 9 (9 B clips). Labelled reps OL
+  48/59 (57/86 all, 9 dropped), DL 41/59 (57/86 all, 16 dropped); 37 reps with both labels. Clips
+  with `contact_frame` 75/114; reps with a contact clip 53/78. Per period (clips A/all, reps in/all,
+  reps out, labelled OL in, labelled DL in): `_pp` 33/33, 21/21, 0, 21, 17; `_run_pods` 14/46,
+  11/27, 16, 4, 7; `_west_1on1_ol_vs_dl` 42/64, 27/38, 11, 23, 17.
+- **Phase 1 (A-only, `artifacts/qc_report.json`):** clean trajectories 2,639,042 rows (2D 1,238,734
+  + 3D 1,400,308; no rows deleted); confidence cutoffs 2D **1.597656**, 3D **0.153137** (recomputed
+  on A-only; were 1.386719 / 0.085495); contact-window wrist pass at cutoff 2D 0.9601, 3D 0.9498
+  (at 0.65: 2D 1.0000, 3D 0.3549); 2D interpolation 14,543 of 1,238,734 frames (1.174%); drop rule
+  `2d_wrist_contact_missing_gt_30pct`: 106 rep×role pairs over 53 reps evaluated, **0 breaches, 0
+  reps dropped** (was 7/78) → `drop_2d_wrist_contact` is False everywhere; bone length unchanged in
+  kind (2D 702/712 series fire, 3D 0/712); smoothing cutoff still **12 Hz** (table recomputed on
+  A-only: 8 Hz fails 2D 0.9219, 12 Hz 2D 0.9789 / 3D 0.9386 passes, n_series 300 each source),
+  lookahead 0.0667 s, margin 0.3333 s.
+- **Phase 2 (A-only):** features **4,390 rows** (was 6,298) from 75 anchored clips (0 empty
+  windows); b3d coverage **1/89** clips (set A only; 46 rows = 1.05%), n3d block finite on
+  98.9–99.4 % of rows; `d` 0.37207 m unchanged (the one body3d clip is set A); `sep_threshold_m`
+  1.875469 unchanged; outcomes 1 row; identity check unchanged.
+- **Phase 3 Q1 (A-only):** b3d rows 6 (1 clip × 2 roles × 3 times) — every b3d model still
+  `not_estimable` (n_rows = 1); n3d rows **318** (was 468); 288 threshold rows, 72 curves × 201 pts,
+  9 robustness variants. Coverage per role/time cell: n3d 53 rows, n_events OL 21 / DL 16,
+  n_clips 75, n_players 22. n3d statuses: hinge `ok` 5/24 unadjusted and 7/24 adjusted (unchanged),
+  `no_saturation` 1 + 4, `not_applicable_direction` 18 + 13; marginal-gain `ok` **7/24** unadjusted
+  (was 10/24) and **8/24** adjusted (was 10/24), `not_reached` 5 + 5, `not_applicable_direction`
+  12 + 11. Headline n3d contact (unadjusted marginal-gain): OL wrist_elev enough −0.801990 CI
+  [−1.103987, −0.243529], OL elbow enough 91.371683 CI [91.237993, 97.953289], DL wrist_elev
+  −0.713433 CI [−1.022127, −0.357033], DL knee `not_reached`, OL/DL trunk_lean
+  `not_applicable_direction` at contact. (All-sets run for comparison: OL wrist_elev −1.103997 CI
+  [−1.104, −0.217], OL elbow 90.623045 CI [87.389, 98.720], DL wrist_elev −1.022127 CI
+  [−1.022, −0.516].)
+  Robustness: `base` reproduces the stored rows; `drop_flag_excluded` removes **0** rows (was 42);
+  d_q05 0.37207, d_q0.025 0.256224, d_q0.10 0.601386; J_b3d 0.020240, J_n3d 0.003120.
+  Runtime 04: 289 s (was 401 s), peak RSS 663 MB; 03: 35 s; 02: 130 s; 01: 58 s.
+- **What changed because of the population:** every denominator; the two confidence cutoffs; the
+  drop rule outcome (0 vs 7 reps); feature rows 6,298 → 4,390; n3d Q1 rows 468 → 318; marginal-gain
+  `ok` cells 20 → 15; `drop_flag_excluded` 42 → 0 rows; b3d coverage 1/143 → 1/89; the set-B
+  "how much do errors change the result" angle is dropped (D37).
+- **Tests:** 80 tests (72 before + 8: `TestAnalysisPopulation`); full suite includes 00/01/02/03/04
+  determinism reruns and the 6-period/1-period e2e synthetic gate (audit all clips, 02–04 A only).
+- **Next:** Phase 4 / step 5 coupled model — unchanged (Q1 is still the static baseline to beat).
 
 ## Phase 2 facts (from `outputs/numbers.json["features"]`, Pi run)
 
@@ -197,7 +262,7 @@ Last updated: 2026-12-17 (PM, notebook explicit-path rule D33)
 - D1–D4 setup; D5 one day of pose; D6 missing videos/body3d; D7 label = charting; D8 grades unusable; D9 superseded; D10 clips-as-sequences; D11 identity problem.
 - D12 (Conor): leave-one-year-out folds exactly as briefed; handle one-year degeneration without failing.
 - D13 identity resolution; D14 label mapping PROVISIONAL_P1_v1; D15 long-table jersey/order; D16 3D pelvis origin_zero; D17 vertical axis + usable definition; D18 geometry feasibility/body3d pending (update: sample received 2026-12-16); D19 swap proxy; D20 laptop/notebook-first; D21 bone-length check; D22 Phase 0 validation.
-- D23 Phase 1 preprocessing result (cutoffs, drops, smoothing 12 Hz, lookahead); D24 body3d sample received + disk flag; D25 D20 notebooks for Phases 0–1 (gap closed); D26 geometry settled — body3d shared frame is the plan of record (Conor has all of body3d); D27 Phase 2 features result + Pi body3d coverage (1/143 clips); D28 Phase 3 Q1 result; D29 the six spec-silent rulings (incl. the hinge direction-rule deviation); D30 robustness variants (missing in the unfinished run, added by PM); D31 CI/point oddity checked (honest reporting, not a bug); D32 TestPhase3; **D33 standing rule — explicit notebook paths, `your path/variable here`, no auto-discovery.**
+- D23 Phase 1 preprocessing result (cutoffs, drops, smoothing 12 Hz, lookahead); D24 body3d sample received + disk flag; D25 D20 notebooks for Phases 0–1 (gap closed); D26 geometry settled — body3d shared frame is the plan of record (Conor has all of body3d); D27 Phase 2 features result + Pi body3d coverage (1/143 clips); D28 Phase 3 Q1 result; D29 the six spec-silent rulings (incl. the hinge direction-rule deviation); D30 robustness variants (missing in the unfinished run, added by PM); D31 CI/point oddity checked (honest reporting, not a bug); D32 TestPhase3; **D33 standing rule — explicit notebook paths, `your path/variable here`, no auto-discovery**; D34 Windows-safe `resource` + `SHRINE_BODY3D=""`; D35 e2e synthetic gate + no hardcoded cardinalities; D36 UTF-8 contract + ASCII-locale gate; **D37 analysis population = clip-level set A only (2026-12-18)**.
 
 ## Open with Conor
 

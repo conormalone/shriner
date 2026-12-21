@@ -29,6 +29,19 @@ except Exception:  # pragma: no cover - Windows has no resource module
 
 SEED = 42
 REPO = Path(__file__).resolve().parents[1]
+
+
+def _load_population_module():
+    """Import the sibling analysis_population module by file path (single source of truth)."""
+    import importlib.util
+    path = Path(__file__).resolve().parent / "analysis_population.py"
+    spec = importlib.util.spec_from_file_location("analysis_population", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+analysis_population = _load_population_module()
 RAW = Path(os.environ.get("SHRINE_RAW", str(Path.home() / "data" / "shrine")))
 ART = Path(os.environ.get("SHRINE_ARTIFACTS", str(REPO / "artifacts")))
 OUT = Path(os.environ.get("SHRINE_OUTPUTS", str(REPO / "outputs")))
@@ -2000,7 +2013,63 @@ def _pct(num, den):
     return f"{100.0 * float(num) / float(den):.1f}%"
 
 
-def build_report(audit, meta):
+def build_population_section(pop):
+    """Markdown section for the analysis-population declaration (decision 2026-12-18)."""
+    L = []
+    if not pop:
+        return L
+    L.append("## Analysis population (decision 2026-12-18)")
+    L.append("")
+    L.append(f"**Rule.** {pop['rule']} (population id `{pop['id']}`, level `{pop['level']}`, "
+             f"source `{pop['source']}`).")
+    L.append("")
+    L.append("**This audit covers both sets** — every number in sections 1-14 below and under "
+             "`numbers.json[\"audit\"]` is computed on the complete canonical tables (A and B). "
+             "Phase 1-3 (`02_preprocess.py`, `03_features.py`, `04_q1_baseline.py`) and every "
+             "analytic artefact they write use the **analysis population: set A clips only**. "
+             "Set B is kept here for the A-vs-B comparison and enters no analytic artefact.")
+    L.append("")
+    L.append("| quantity | all sets | set A (analysis) | excluded |")
+    L.append("|---|---|---|---|")
+    L.append(f"| clips | {pop['n_clips_all']} | {pop['n_clips_analysis']} | {pop['n_clips_excluded']} |")
+    L.append(f"| reps | {pop['n_reps_all']} | {pop['n_reps_analysis']} | {pop['n_reps_excluded']} |")
+    L.append("")
+    byset = ", ".join(f"{k} {v}" for k, v in sorted(pop["n_clips_by_set"].items()))
+    L.append(f"- Clips by set: {byset} (of {pop['n_clips_all']}).")
+    cs = pop["n_reps_by_clip_sets"]
+    L.append(f"- Reps by their clip sets: A only {cs['A_only']}, mixed A and B "
+             f"{cs['mixed_A_and_B']}, B only {cs['B_only']} (of {pop['n_reps_all']}).")
+    L.append(f"- Reps kept with their B clip dropped (mixed reps): "
+             f"{pop['n_reps_kept_with_B_clip_dropped']} / {pop['n_reps_all']}; "
+             f"B clips excluded from those mixed reps: "
+             f"{pop['n_clips_excluded_from_mixed_reps']} / {pop['n_clips_all']}.")
+    L.append("")
+    L.append("Labelled reps by role (label = `win_<side>` non-null in `reps.parquet`):")
+    L.append("")
+    L.append("| role | label column | labelled all | labelled analysis | dropped | share labelled (all) | share labelled (analysis) |")
+    L.append("|---|---|---|---|---|---|---|")
+    for role, d in pop["by_role"].items():
+        L.append(
+            f"| {role} | `{pop['label_columns'][role]}` | {d['labelled_all']} / {d['n_reps_all']} | "
+            f"{d['labelled_analysis']} / {d['n_reps_analysis']} | {d['labelled_excluded']} | "
+            f"{d['share_labelled_all']} | {d['share_labelled_analysis']} |")
+    L.append("")
+    L.append(f"Reps with both role labels in the analysis population: "
+             f"{pop['n_reps_both_roles_labelled_analysis']} / {pop['n_reps_analysis']}.")
+    L.append("")
+    L.append("| period | clips A of all | reps in of all | reps out | labelled OL in | labelled DL in |")
+    L.append("|---|---|---|---|---|---|")
+    for period, d in pop["by_period"].items():
+        L.append(
+            f"| {period} | {d['n_clips_A']} / {d['n_clips_all']} | "
+            f"{d['n_reps_analysis']} / {d['n_reps_all']} | {d['n_reps_excluded']} | "
+            f"{d['by_role']['OL']['labelled_analysis']} / {d['by_role']['OL']['labelled_all']} | "
+            f"{d['by_role']['DL']['labelled_analysis']} / {d['by_role']['DL']['labelled_all']} |")
+    L.append("")
+    return L
+
+
+def build_report(audit, meta, population=None):
     inv = audit["inventory"]
     per = audit["periods"]
     pl = audit["players"]
@@ -2035,6 +2104,7 @@ def build_report(audit, meta):
         f"cameras {inv['n_clips_by_camera']}."
     )
     L.append("")
+    L.extend(build_population_section(population))
 
     # 1 Inventory
     L.append("## 1. Inventory (`audit.inventory`)")
@@ -2692,14 +2762,17 @@ def main():
             existing = json.loads(out_path.read_text(encoding="utf-8"))
         except Exception:
             existing = {}
-    new_obj = {"meta": meta, "label_mapping": LABEL_MAPPING, "audit": jsonable(audit)}
+    # the recorded analysis-population declaration (the audit itself still covers both sets)
+    population = analysis_population.population_record(clips, reps)
+    new_obj = {"meta": meta, "label_mapping": LABEL_MAPPING, "audit": jsonable(audit),
+               "population": population}
     for k, v in existing.items():
         if k not in new_obj:
             new_obj[k] = v
     out_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     log(f"[write] {out_path} ({out_path.stat().st_size / 1e3:.0f} kB)")
 
-    report = build_report(jsonable(audit), meta)
+    report = build_report(jsonable(audit), meta, population=population)
     (OUT / "audit_report.md").write_text(report, encoding="utf-8", newline="\n")
     log(f"[write] {OUT / 'audit_report.md'}")
     log(f"[done] elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB")

@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if [ -z "${PY:-}" ]; then
-  if [ -x /mnt/project_data/shrine_venv/bin/python ]; then
-    PY=/mnt/project_data/shrine_venv/bin/python
+  if [ -x /mnt/projectdata/shrine_venv/bin/python ]; then
+    PY=/mnt/projectdata/shrine_venv/bin/python
   else
     PY=python3
   fi

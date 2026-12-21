@@ -4,9 +4,13 @@ bone-length diagnostic, Butterworth smoothing, drop rule, QC report.
 
 Reads the Phase 0 canonical tables (read-only) and writes
 
-    artifacts/clean_trajectories.parquet   (all canonical rows, none dropped)
+    artifacts/clean_trajectories.parquet   (analysis population = set A clips, no rows dropped)
     artifacts/qc_report.json
-    outputs/numbers.json                   (adds "preprocess", keeps meta/label_mapping/audit)
+    outputs/numbers.json                   (adds "preprocess" + "population", keeps the rest)
+
+Analysis population: clip-level set A only (`src/analysis_population.py`, D37).  The
+confidence cutoffs, the smoothing-cutoff table, the drop rule and every count below
+are computed on that population.
 
 See PHASE1_SPEC.md.  Raw data is read-only.  No randomness is used (seed 42 recorded).
 Windows-safe: pathlib only, `resource` imported inside try/except.
@@ -35,6 +39,19 @@ except Exception:  # pragma: no cover - Windows has no resource module
 
 SEED = 42
 REPO = Path(__file__).resolve().parents[1]
+
+
+def _load_population_module():
+    """Import the sibling analysis_population module by file path (single source of truth)."""
+    import importlib.util
+    path = Path(__file__).resolve().parent / "analysis_population.py"
+    spec = importlib.util.spec_from_file_location("analysis_population", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+analysis_population = _load_population_module()
 RAW = Path(os.environ.get("SHRINE_RAW", str(Path.home() / "data" / "shrine")))
 ART = Path(os.environ.get("SHRINE_ARTIFACTS", str(REPO / "artifacts")))
 OUT = Path(os.environ.get("SHRINE_OUTPUTS", str(REPO / "outputs")))
@@ -51,7 +68,7 @@ DROP_MISSING_SHARE = 0.30
 
 CUTOFF_RULE = (
     "cutoff per source = np.quantile(finite conf, 0.01, linear) over that source's finite conf "
-    "over the full canonical table (not a fixed number)"
+    "over the canonical rows of the analysis population (set A clips; not a fixed number)"
 )
 SELECTION_RULE = (
     "tested cutoffs = [8, 12, 16] Hz; a cutoff passes if the median per-series contact-window peak "
@@ -220,10 +237,10 @@ def fill_short_gaps(obs: np.ndarray, coords: dict, max_gap: int = MAX_GAP):
 # Small tables
 # --------------------------------------------------------------------------------------
 def load_small():
+    """Canonical clips/reps (all sets) plus the keypoint/joint name lists."""
     clips = pd.read_parquet(ART / "clips.parquet")
     clips["clip_id"] = clips["clip_id"].astype(str)
     clips["rep_id"] = clips["rep_id"].astype(str)
-    clips = clips.sort_values("clip_id").reset_index(drop=True)
     reps = pd.read_parquet(ART / "reps.parquet")
     reps["rep_id"] = reps["rep_id"].astype(str)
     keypoints = pd.read_csv(RAW / "keypoints.csv", encoding="utf-8")
@@ -237,9 +254,14 @@ def load_small():
     return clips, reps, kp2d, kp3d
 
 
-def canonical_rows(src: str) -> int:
+def canonical_rows(src: str, clip_ids=None) -> int:
+    """Canonical pose rows of the source; with clip_ids, rows of those clips only."""
     name = "pose2d.parquet" if src == "2d" else "pose3d.parquet"
-    return int(pq.ParquetFile(ART / name).metadata.num_rows)
+    if clip_ids is None:
+        return int(pq.ParquetFile(ART / name).metadata.num_rows)
+    tbl = pq.read_table(ART / name, columns=["clip_id"],
+                        filters=[("clip_id", "in", sorted(str(c) for c in clip_ids))])
+    return int(tbl.num_rows)
 
 
 def read_clip_df(src: str, clip_id: str) -> pd.DataFrame:
@@ -247,9 +269,15 @@ def read_clip_df(src: str, clip_id: str) -> pd.DataFrame:
     return pq.read_table(ART / name, filters=[("clip_id", "==", clip_id)]).to_pandas()
 
 
-def conf_cutoff(src: str) -> dict:
+def conf_cutoff(src: str, clip_ids=None) -> dict:
     name = "pose2d.parquet" if src == "2d" else "pose3d.parquet"
-    conf = np.asarray(pq.read_table(ART / name, columns=["conf"])["conf"].to_numpy(), dtype=np.float64)
+    if clip_ids is None:
+        tbl = pq.read_table(ART / name, columns=["conf"])
+    else:
+        tbl = pq.read_table(ART / name, columns=["conf"],
+                            filters=[("clip_id", "in", sorted(str(c) for c in clip_ids))])
+    conf = np.asarray(tbl["conf"].to_numpy(), dtype=np.float64)
+    del tbl
     finite = np.isfinite(conf)
     x = conf[finite]
     q = {k: float(np.quantile(x, p)) for k, p in
@@ -708,13 +736,19 @@ def main():
     t0 = time.time()
     no_stamp = "--no-stamp" in sys.argv
     clips, reps, kp2d, kp3d = load_small()
+    # analysis population: set A clips only (single source of truth: analysis_population.py)
+    population = analysis_population.population_record(clips, reps)
+    clips, reps = analysis_population.filter_population(clips, reps)
+    clip_ids_a = clips["clip_id"].astype(str).tolist()
+    log(f"[02] population {population['id']}: clips {len(clips)}/{population['n_clips_all']} "
+        f"reps {len(reps)}/{population['n_reps_all']}")
     log(f"[02] clips={len(clips)} reps={len(reps)} kp2d={len(kp2d)} kp3d={len(kp3d)}")
 
     kp_index = {"2d": {k: i for i, k in enumerate(kp2d)}, "3d": {k: i for i, k in enumerate(kp3d)}}
     clip_kp = {"2d": kp2d, "3d": kp3d}
 
     # ---------------- confidence cutoffs (full canonical conf columns) ----------------
-    conf_blocks = {"2d": conf_cutoff("2d"), "3d": conf_cutoff("3d")}
+    conf_blocks = {"2d": conf_cutoff("2d", clip_ids_a), "3d": conf_cutoff("3d", clip_ids_a)}
     cutoffs = {"2d": conf_blocks["2d"]["cutoff"], "3d": conf_blocks["3d"]["cutoff"]}
     log(f"[02] cutoffs 2d={cutoffs['2d']:.6f} 3d={cutoffs['3d']:.6f}")
 
@@ -851,7 +885,7 @@ def main():
                 x_fin += nxf
                 rows_in += ncin
             coverage[src] = {
-                "n_rows_input": int(canonical_rows(src)),
+                "n_rows_input": int(canonical_rows(src, clip_ids_a)),
                 "n_rows_output": int(rows_out),
                 "n_x_finite": int(x_fin),
                 "share_x_finite": share(x_fin, rows_out),
@@ -989,7 +1023,16 @@ def main():
     }
 
     qc_notes = [
-        (f"Confidence cutoff = 1st percentile of finite conf per source: 2d {cutoffs['2d']:.6f} "
+        (f"Population = {population['rule']} (id {population['id']}, source "
+         f"{population['source']}); clips {population['n_clips_analysis']}/"
+         f"{population['n_clips_all']}, reps {population['n_reps_analysis']}/"
+         f"{population['n_reps_all']} (excluded {population['n_reps_excluded']}: "
+         f"A-only {population['n_reps_by_clip_sets']['A_only']}, mixed "
+         f"{population['n_reps_by_clip_sets']['mixed_A_and_B']}, B-only "
+         f"{population['n_reps_by_clip_sets']['B_only']}). Every number in this block is "
+         "computed on that population."),
+        (f"Confidence cutoff = 1st percentile of finite conf per source, computed on the set A "
+         f"population rows: 2d {cutoffs['2d']:.6f} "
          f"(n_finite={conf_blocks['2d']['n_finite_conf']}/{conf_blocks['2d']['n_rows']} rows), "
          f"3d {cutoffs['3d']:.6f} (n_finite={conf_blocks['3d']['n_finite_conf']}/{conf_blocks['3d']['n_rows']} rows); "
          "thresholds computed at runtime, not fixed."),
@@ -1075,7 +1118,7 @@ def main():
         "git_commit": None if no_stamp else git_commit,
         "generated_at_utc": None if no_stamp else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    qc = {"meta": meta, "preprocess": preprocess}
+    qc = {"meta": meta, "population": population, "preprocess": preprocess}
     qc_path = ART / "qc_report.json"
     qc_path.write_text(json.dumps(qc, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     log(f"[write] {qc_path} ({qc_path.stat().st_size / 1e3:.0f} kB)")
@@ -1088,6 +1131,7 @@ def main():
         except Exception:
             existing = {}
     new_obj = dict(existing)
+    new_obj["population"] = population
     new_obj["preprocess"] = preprocess
     num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     log(f"[write] {num_path}")

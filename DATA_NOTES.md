@@ -334,3 +334,59 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
 - Evidence: full suite 72 tests OK (64 before + 8 new) including determinism reruns;
   `outputs/numbers.json`, `outputs/audit_report.md`, `outputs/q1_baseline.md`,
   `outputs/q1_thresholds.csv` sha256 unchanged.
+
+## D37 — analysis population restricted to clip-level set A (2026-12-18)
+
+- Conor, 15:36: "Depending on the population we might limit it to A"; 15:48: "Restrict to just A
+  please" (POPULATION_A_SPEC.md). Read and confirmed with Main as **clip-level set A only**: the
+  analysis population is clips with `set == "A"`. A rep is in the population iff it has at least one
+  A clip; a mixed rep (clips in A and B) keeps its A clip(s) and loses its B clip(s); a rep with no
+  A clip drops out.
+- **One source of truth: `src/analysis_population.py`** — `ANALYSIS_SET = "A"`,
+  `POPULATION_ID = "set_A_clips"`, `POPULATION_RULE`, `filter_clips`, `filter_population`,
+  `population_record`. `01`, `02`, `03`, `04` all load that module by file path (works under
+  `python src/0X.py`, `runpy.run_path` and importlib); there is no scattered `== "A"` filter in
+  `02`/`03`/`04`. `filter_population` adds `n_clips_analysis`, `n_clips_pose_analysis` and
+  `sets_present` to the rep rows and leaves the canonical `n_clips` / `n_clips_pose` meanings alone;
+  analytic denominators use the A-only counts.
+- **What stays all-sets:** the canonical tables (`clips`, `reps`, `players`, `pose2d`, `pose3d`,
+  `pose2d_full`, `boxes2d`, `charting`), `src/00_canonicalize.py` (unchanged) and the Phase 0 audit
+  (`01_audit.py`): it still sees both sets, and its A-vs-B comparison blocks are kept. The audit
+  report gains an "Analysis population (decision 2026-12-18)" section; `numbers.json["population"]`
+  is the recorded declaration and is rewritten identically by 02, 03 and 04 (and as
+  `qc_report.json["population"]` by 02).
+- **What is A-only:** `clean_trajectories.parquet`, `qc_report.json` preprocess numbers,
+  `features.parquet`, `outcomes.parquet`, `q1_rows_b3d.parquet`, `q1_rows_n3d.parquet`,
+  `q1_thresholds.csv`, `q1_curves.parquet`, `q1_baseline.md`, the plots and the
+  `preprocess` / `features` / `q1_baseline` blocks of `outputs/numbers.json`. Set B is not cleaned,
+  not feature-built, not modelled; the "how much do errors change the result" set-B angle is dropped.
+- **Cutoffs recomputed on A-only.** The confidence cutoffs are 1st-percentile statistics of the
+  analysis population: 2D **1.597656** (was 1.386719 on all sets), 3D **0.153137** (was 0.085495).
+  The smoothing-cutoff table is recomputed on A-only too; 12 Hz is still chosen (the lowest passing
+  the 0.95 / 0.90 retention floors). Consequence: the 2D wrist contact-window drop rule now flags
+  **0 of 53** evaluated reps (was 7 of 78), so `drop_flag_excluded` removes 0 n3d rows (was 42) and
+  `drop_2d_wrist_contact` is False on every clean row.
+- Counts (all derived from the canonical tables by `population_record`; no literal in `src/` or
+  `tests/`):
+
+| quantity | all sets | set A (analysis) | dropped |
+|---|---|---|---|
+| clips | 143 (A 89 / B 54) | 89 | 54 B clips |
+| reps | 86 | 59 (50 A-only + 9 mixed) | 27 B-only reps |
+| B clips of mixed reps | — | kept reps lose 9 B clips | 9 |
+| labelled reps OL (`win_offense`) | 57 | 48 (45 A-only + 3 mixed) | 9 |
+| labelled reps DL (`win_defense`) | 57 | 41 (36 A-only + 5 mixed) | 16 |
+| clips with `contact_frame` | 114 | 75 | 39 |
+| reps with a contact clip | 78 | 53 | 25 |
+
+  Per period (A clips / reps in / reps out / labelled OL in / labelled DL in):
+  `..._pp` 33 / 21 / 0 / 21 / 17; `..._run_pods` 14 / 11 / 16 / 4 / 7; `..._west_1on1_ol_vs_dl`
+  42 / 27 / 11 / 23 / 17.
+- Q1 effect (same 288 threshold rows, same 72 curves, same 9 robustness variants): feature rows
+  6,298 → 4,390; n3d analysis rows 468 → 318; b3d rows unchanged 6 (the one body3d clip on this Pi
+  is a set A clip); b3d still `not_estimable` everywhere (1 clip); n3d hinge ok 5/24 unadjusted and
+  7/24 adjusted (unchanged), marginal-gain ok 7/24 unadjusted (was 10/24) and 8/24 adjusted (was
+  10/24) — thinner cells, reported with their n, no gate.
+- Tests: `TestAnalysisPopulation` (new), Phase 1/2/3 expectations derived from the A-only
+  population, the e2e synthetic gate asserts audit sees all clips while 02–04 see A only, and
+  `TestNoHardcodedCardinality` bans the new count literals (89/54/59/48/41/27) alongside 143/86/114.

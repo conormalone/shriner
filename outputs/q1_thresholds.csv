@@ -143,147 +143,147 @@ b3d,DL,5,plus_0.50s,hand_width,marginal_spline,1,0,,,,,,,not_estimable,n_rows = 
 b3d,DL,5,plus_0.50s,hand_width,marginal_spline_adjusted,1,0,,,,,,,not_estimable,n_rows = 1 (< 2)
 b3d,DL,5,plus_0.50s,hand_width,within_player_hinge,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
 b3d,DL,5,plus_0.50s,hand_width,within_player_marginal_spline,0,0,,,,,,,not_estimable,fewer than 2 players with >=2 labelled reps
-n3d,OL,0,contact,trunk_lean,hinge,54,26,,34.948300,57.040388,0.022939,-0.132938,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.015807 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,0,contact,trunk_lean,hinge_adjusted,54,26,,34.948300,57.040388,-0.035253,-0.119633,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000000 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,0,contact,trunk_lean,marginal_spline,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.087611 <= 0 (direction: decreasing)
-n3d,OL,0,contact,trunk_lean,marginal_spline_adjusted,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.189889 <= 0 (direction: decreasing)
-n3d,OL,0,contact,trunk_lean,within_player_hinge,38,20,,-8.971257,10.058584,-0.244836,0.046816,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,OL,0,contact,trunk_lean,within_player_marginal_spline,38,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.035657)
-n3d,OL,0,contact,wrist_elev,hinge,54,26,,-0.893886,-0.417700,9.181252,-0.189347,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.010646 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,0,contact,wrist_elev,hinge_adjusted,54,26,-0.893886,-0.893886,-0.417700,18.490975,2.086641,increasing,ok,
-n3d,OL,0,contact,wrist_elev,marginal_spline,54,26,-1.103997,-1.103997,-0.217049,,,increasing,ok,
-n3d,OL,0,contact,wrist_elev,marginal_spline_adjusted,54,26,-0.388490,-0.723087,-0.230876,,,increasing,ok,
-n3d,OL,0,contact,wrist_elev,within_player_hinge,38,20,,-0.196991,0.161669,5.858993,-4.661201,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.233681 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,0,contact,wrist_elev,within_player_marginal_spline,38,20,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.128638 <= 0 (direction: decreasing)
-n3d,OL,0,contact,elbow,hinge,54,26,98.541486,85.915806,109.039179,0.057033,-0.093389,increasing,ok,
-n3d,OL,0,contact,elbow,hinge_adjusted,54,26,98.541486,88.136014,104.229132,0.092034,-0.177294,increasing,ok,
-n3d,OL,0,contact,elbow,marginal_spline,54,26,90.623045,87.388965,98.719832,,,increasing,ok,
-n3d,OL,0,contact,elbow,marginal_spline_adjusted,54,26,90.623045,86.510467,100.361472,,,increasing,ok,
-n3d,OL,0,contact,elbow,within_player_hinge,38,20,1.678812,-11.859198,13.506797,0.145588,-0.038094,increasing,ok,
-n3d,OL,0,contact,elbow,within_player_marginal_spline,38,20,3.955798,0.485860,12.531607,,,increasing,ok,
-n3d,OL,0,contact,knee,hinge,54,26,,102.397800,128.086599,-0.005869,-0.228805,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.018695 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,0,contact,knee,hinge_adjusted,54,26,,102.397800,128.086599,-0.107946,0.067883,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,OL,0,contact,knee,marginal_spline,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.065192 <= 0 (direction: decreasing)
-n3d,OL,0,contact,knee,marginal_spline_adjusted,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.031531 <= 0 (direction: decreasing)
-n3d,OL,0,contact,knee,within_player_hinge,38,20,,8.371517,9.803480,-0.032296,26.713042,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.061334 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,0,contact,knee,within_player_marginal_spline,38,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.016027)
-n3d,OL,2,plus_0.25s,trunk_lean,hinge,54,26,,30.497966,51.052556,0.657302,-0.068437,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.184672 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,2,plus_0.25s,trunk_lean,hinge_adjusted,54,26,,30.497966,34.826241,0.743172,-0.092491,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.225311 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,2,plus_0.25s,trunk_lean,marginal_spline,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.061948 <= 0 (direction: decreasing)
-n3d,OL,2,plus_0.25s,trunk_lean,marginal_spline_adjusted,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.109572 <= 0 (direction: decreasing)
-n3d,OL,2,plus_0.25s,trunk_lean,within_player_hinge,38,20,,-6.850390,5.442350,0.739871,-0.000395,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000529 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,2,plus_0.25s,trunk_lean,within_player_marginal_spline,38,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.024908)
-n3d,OL,2,plus_0.25s,wrist_elev,hinge,54,26,,-0.863956,-0.369992,-16.668796,2.119171,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,OL,2,plus_0.25s,wrist_elev,hinge_adjusted,54,26,,-0.863956,-0.369992,-16.013554,3.475375,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,OL,2,plus_0.25s,wrist_elev,marginal_spline,54,26,-0.101768,-0.984180,0.009443,,,increasing,ok,
-n3d,OL,2,plus_0.25s,wrist_elev,marginal_spline_adjusted,54,26,-0.070064,-0.893290,-0.035190,,,increasing,ok,
-n3d,OL,2,plus_0.25s,wrist_elev,within_player_hinge,38,20,,-0.201500,0.178121,-13.919219,3.074410,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,OL,2,plus_0.25s,wrist_elev,within_player_marginal_spline,38,20,-0.396789,-0.396789,0.305587,,,increasing,ok,
-n3d,OL,2,plus_0.25s,elbow,hinge,54,26,71.854174,67.709246,110.469294,0.121218,0.000878,increasing,ok,
-n3d,OL,2,plus_0.25s,elbow,hinge_adjusted,54,26,67.709246,67.709246,110.469294,0.123430,0.003817,increasing,ok,
-n3d,OL,2,plus_0.25s,elbow,marginal_spline,54,26,89.178107,57.851952,126.396920,,,increasing,ok,
-n3d,OL,2,plus_0.25s,elbow,marginal_spline_adjusted,54,26,57.851952,80.939552,131.305089,,,increasing,ok,
-n3d,OL,2,plus_0.25s,elbow,within_player_hinge,38,20,13.114947,-14.647341,13.114947,0.034601,-0.060325,increasing,ok,
-n3d,OL,2,plus_0.25s,elbow,within_player_marginal_spline,38,20,1.833677,-2.500162,20.068614,,,increasing,ok,
-n3d,OL,2,plus_0.25s,knee,hinge,54,26,,106.777455,133.525468,-0.164378,0.013344,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,OL,2,plus_0.25s,knee,hinge_adjusted,54,26,,106.777455,133.525468,-0.130999,0.027149,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,OL,2,plus_0.25s,knee,marginal_spline,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.006614 <= 0 (direction: decreasing)
-n3d,OL,2,plus_0.25s,knee,marginal_spline_adjusted,54,26,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.035368)
-n3d,OL,2,plus_0.25s,knee,within_player_hinge,38,20,,-10.252036,9.868236,-0.008944,0.733404,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.027195 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,2,plus_0.25s,knee,within_player_marginal_spline,38,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.047973)
-n3d,OL,5,plus_0.50s,trunk_lean,hinge,54,26,41.244331,36.105158,50.217486,0.118586,-0.161943,increasing,ok,
-n3d,OL,5,plus_0.50s,trunk_lean,hinge_adjusted,54,26,46.069867,35.280570,50.217486,0.159211,-0.326052,increasing,ok,
-n3d,OL,5,plus_0.50s,trunk_lean,marginal_spline,54,26,38.230226,36.882679,42.045620,,,increasing,ok,
-n3d,OL,5,plus_0.50s,trunk_lean,marginal_spline_adjusted,54,26,39.577773,35.761111,45.237469,,,increasing,ok,
-n3d,OL,5,plus_0.50s,trunk_lean,within_player_hinge,38,20,-11.245850,-11.245850,3.210359,14.252803,0.008753,increasing,ok,
-n3d,OL,5,plus_0.50s,trunk_lean,within_player_marginal_spline,38,20,3.606358,0.413679,15.073403,,,increasing,ok,
-n3d,OL,5,plus_0.50s,wrist_elev,hinge,54,26,-0.817372,-0.817372,-0.169858,27.092111,0.186375,increasing,ok,
-n3d,OL,5,plus_0.50s,wrist_elev,hinge_adjusted,54,26,-0.817372,-0.817372,-0.223240,31.753882,0.586651,increasing,ok,
-n3d,OL,5,plus_0.50s,wrist_elev,marginal_spline,54,26,-0.542406,-0.995314,-0.056004,,,increasing,ok,
-n3d,OL,5,plus_0.50s,wrist_elev,marginal_spline_adjusted,54,26,-0.482094,-0.995314,-0.056686,,,increasing,ok,
-n3d,OL,5,plus_0.50s,wrist_elev,within_player_hinge,38,20,0.170069,-0.295234,0.259625,2.354318,-8.011756,increasing,ok,
-n3d,OL,5,plus_0.50s,wrist_elev,within_player_marginal_spline,38,20,-0.091533,-0.469840,0.226509,,,increasing,ok,
-n3d,OL,5,plus_0.50s,elbow,hinge,54,26,,65.994728,103.790681,0.243799,-0.003636,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.018639 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,5,plus_0.50s,elbow,hinge_adjusted,54,26,,65.994728,103.790681,0.210162,-0.022714,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.020243 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,5,plus_0.50s,elbow,marginal_spline,54,26,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.015699)
-n3d,OL,5,plus_0.50s,elbow,marginal_spline_adjusted,54,26,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.059771 <= 0 (direction: decreasing)
-n3d,OL,5,plus_0.50s,elbow,within_player_hinge,38,20,,-12.746036,-7.494120,-34.104500,0.057157,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,OL,5,plus_0.50s,elbow,within_player_marginal_spline,38,20,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.077348 <= 0 (direction: decreasing)
-n3d,OL,5,plus_0.50s,knee,hinge,54,26,,112.100827,129.972601,-0.709247,0.047792,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,OL,5,plus_0.50s,knee,hinge_adjusted,54,26,,112.100827,131.466393,-0.077080,0.136256,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.005025 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,5,plus_0.50s,knee,marginal_spline,54,26,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.056537)
-n3d,OL,5,plus_0.50s,knee,marginal_spline_adjusted,54,26,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.057358)
-n3d,OL,5,plus_0.50s,knee,within_player_hinge,38,20,,-1.755513,9.698861,-0.193167,0.413016,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.110536 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,OL,5,plus_0.50s,knee,within_player_marginal_spline,38,20,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.012338 <= 0 (direction: decreasing)
-n3d,DL,0,contact,trunk_lean,hinge,52,19,,22.923076,61.096267,-0.054269,0.149401,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.227890 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,trunk_lean,hinge_adjusted,52,19,,22.923076,61.096267,-0.061585,0.222680,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.242602 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,trunk_lean,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.172543 <= 0 (direction: decreasing)
-n3d,DL,0,contact,trunk_lean,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.191589 <= 0 (direction: decreasing)
-n3d,DL,0,contact,trunk_lean,within_player_hinge,28,12,,-12.317926,11.700021,0.285917,-0.133338,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.379552 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,trunk_lean,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.261599 <= 0 (direction: decreasing)
-n3d,DL,0,contact,wrist_elev,hinge,52,19,,-0.867519,-0.333316,35.019340,-0.935855,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.064350 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,wrist_elev,hinge_adjusted,52,19,,-0.867519,-0.333316,37.610692,-0.288005,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.017879 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,wrist_elev,marginal_spline,52,19,-1.022127,-1.022127,-0.515921,,,increasing,ok,
-n3d,DL,0,contact,wrist_elev,marginal_spline_adjusted,52,19,-0.705682,-1.022127,-0.429990,,,increasing,ok,
-n3d,DL,0,contact,wrist_elev,within_player_hinge,28,12,-0.175975,-0.175975,0.225753,20.377922,0.178334,increasing,ok,
-n3d,DL,0,contact,wrist_elev,within_player_marginal_spline,28,12,-0.025162,-0.315239,0.193957,,,increasing,ok,
-n3d,DL,0,contact,elbow,hinge,52,19,,77.463378,122.189716,-0.044266,-0.005636,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.028932 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,elbow,hinge_adjusted,52,19,,77.463378,122.189716,-0.009217,-0.034065,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.015145 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,elbow,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.075081 <= 0 (direction: decreasing)
-n3d,DL,0,contact,elbow,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.086855 <= 0 (direction: decreasing)
-n3d,DL,0,contact,elbow,within_player_hinge,28,12,,-19.346889,25.938925,-0.071473,0.108168,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.328842 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,elbow,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.195977 <= 0 (direction: decreasing)
-n3d,DL,0,contact,knee,hinge,52,19,,95.932903,126.034752,-0.014750,0.244223,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.044408 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,knee,hinge_adjusted,52,19,,95.932903,126.034752,-0.002270,0.296692,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.002057 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,0,contact,knee,marginal_spline,52,19,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.029477)
-n3d,DL,0,contact,knee,marginal_spline_adjusted,52,19,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.045770)
-n3d,DL,0,contact,knee,within_player_hinge,28,12,,-7.104106,7.757731,-0.555898,0.006593,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,DL,0,contact,knee,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.065016 <= 0 (direction: decreasing)
-n3d,DL,2,plus_0.25s,trunk_lean,hinge,52,19,,38.759467,55.645499,-0.147920,0.093022,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.400837 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,2,plus_0.25s,trunk_lean,hinge_adjusted,52,19,,38.759467,55.645499,-0.224015,0.107522,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.134510 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,2,plus_0.25s,trunk_lean,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.296410 <= 0 (direction: decreasing)
-n3d,DL,2,plus_0.25s,trunk_lean,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.346691 <= 0 (direction: decreasing)
-n3d,DL,2,plus_0.25s,trunk_lean,within_player_hinge,28,12,,-12.165117,13.712581,-0.017787,-0.251464,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.568595 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,2,plus_0.25s,trunk_lean,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.521181 <= 0 (direction: decreasing)
-n3d,DL,2,plus_0.25s,wrist_elev,hinge,52,19,-0.825497,-0.825497,-0.239501,26.471377,0.815199,increasing,ok,
-n3d,DL,2,plus_0.25s,wrist_elev,hinge_adjusted,52,19,-0.405600,-0.825497,-0.239501,7.658089,-0.413036,increasing,ok,
-n3d,DL,2,plus_0.25s,wrist_elev,marginal_spline,52,19,-0.599679,-0.634206,0.192140,,,increasing,ok,
-n3d,DL,2,plus_0.25s,wrist_elev,marginal_spline_adjusted,52,19,-0.010723,-0.645123,-0.185717,,,increasing,ok,
-n3d,DL,2,plus_0.25s,wrist_elev,within_player_hinge,28,12,,0.047840,0.112443,3.439399,271.876028,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,DL,2,plus_0.25s,wrist_elev,within_player_marginal_spline,28,12,0.254060,0.163498,0.328925,,,increasing,ok,
-n3d,DL,2,plus_0.25s,elbow,hinge,52,19,,96.754763,118.040855,-0.009681,0.359777,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.055131 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,2,plus_0.25s,elbow,hinge_adjusted,52,19,,108.895433,118.040855,-0.014667,0.499032,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.017918 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,2,plus_0.25s,elbow,marginal_spline,52,19,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.040307)
-n3d,DL,2,plus_0.25s,elbow,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.040003 <= 0 (direction: decreasing)
-n3d,DL,2,plus_0.25s,elbow,within_player_hinge,28,12,,2.057492,17.421656,-0.034269,0.242940,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.160139 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,2,plus_0.25s,elbow,within_player_marginal_spline,28,12,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.029884)
-n3d,DL,2,plus_0.25s,knee,hinge,52,19,,100.920173,125.926304,0.266051,-0.004982,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.016801 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,2,plus_0.25s,knee,hinge_adjusted,52,19,100.920173,100.920173,125.926304,0.280281,0.056378,increasing,ok,
-n3d,DL,2,plus_0.25s,knee,marginal_spline,52,19,115.848951,110.826429,117.457752,,,increasing,ok,
-n3d,DL,2,plus_0.25s,knee,marginal_spline_adjusted,52,19,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.053463)
-n3d,DL,2,plus_0.25s,knee,within_player_hinge,28,12,-3.558865,-6.548778,5.651211,5.696100,0.040115,increasing,ok,
-n3d,DL,2,plus_0.25s,knee,within_player_marginal_spline,28,12,2.648079,0.757522,3.641655,,,increasing,ok,
-n3d,DL,5,plus_0.50s,trunk_lean,hinge,52,19,,17.633728,42.323985,-0.190922,0.007416,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,DL,5,plus_0.50s,trunk_lean,hinge_adjusted,52,19,,17.633728,42.323985,0.155460,-0.000702,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000000 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,5,plus_0.50s,trunk_lean,marginal_spline,52,19,13.726394,25.790735,35.857669,,,increasing,ok,
-n3d,DL,5,plus_0.50s,trunk_lean,marginal_spline_adjusted,52,19,13.726394,22.493045,54.032636,,,increasing,ok,
-n3d,DL,5,plus_0.50s,trunk_lean,within_player_hinge,28,12,,-12.406033,12.406033,-0.004277,-0.724395,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.016263 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,5,plus_0.50s,trunk_lean,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.074917 <= 0 (direction: decreasing)
-n3d,DL,5,plus_0.50s,wrist_elev,hinge,52,19,,-0.822598,-0.067067,-7.630542,-0.501235,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.055942 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,5,plus_0.50s,wrist_elev,hinge_adjusted,52,19,,-0.822598,-0.067067,-9.872991,0.523168,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,DL,5,plus_0.50s,wrist_elev,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.102542 <= 0 (direction: decreasing)
-n3d,DL,5,plus_0.50s,wrist_elev,marginal_spline_adjusted,52,19,-0.959513,-0.959513,-0.057339,,,increasing,ok,
-n3d,DL,5,plus_0.50s,wrist_elev,within_player_hinge,28,12,,-0.223630,-0.103317,-35.578880,2.604022,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
-n3d,DL,5,plus_0.50s,wrist_elev,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.002058 <= 0 (direction: decreasing)
-n3d,DL,5,plus_0.50s,elbow,hinge,52,19,,67.448945,110.188755,-0.017660,0.072534,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.108753 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,5,plus_0.50s,elbow,hinge_adjusted,52,19,,67.448945,110.188755,-0.018072,0.103776,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000038 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,5,plus_0.50s,elbow,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.013878 <= 0 (direction: decreasing)
-n3d,DL,5,plus_0.50s,elbow,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.030312 <= 0 (direction: decreasing)
-n3d,DL,5,plus_0.50s,elbow,within_player_hinge,28,12,,-13.835367,14.746166,-0.054386,0.947410,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.241035 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,5,plus_0.50s,elbow,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.094563 <= 0 (direction: decreasing)
-n3d,DL,5,plus_0.50s,knee,hinge,52,19,,103.184453,109.152962,0.342055,-0.059150,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.191015 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,5,plus_0.50s,knee,hinge_adjusted,52,19,,103.184453,110.634024,0.349742,-0.066302,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000102 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,5,plus_0.50s,knee,marginal_spline,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.068553 <= 0 (direction: decreasing)
-n3d,DL,5,plus_0.50s,knee,marginal_spline_adjusted,52,19,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.084649 <= 0 (direction: decreasing)
-n3d,DL,5,plus_0.50s,knee,within_player_hinge,28,12,,-10.194672,-2.615557,0.271200,-0.140091,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.322464 <= 0 (direction: decreasing); the threshold is not applicable
-n3d,DL,5,plus_0.50s,knee,within_player_marginal_spline,28,12,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.091161 <= 0 (direction: decreasing)
+n3d,OL,0,contact,trunk_lean,hinge,45,21,,36.868881,56.979957,-0.294563,-0.030751,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.089476 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,trunk_lean,hinge_adjusted,45,21,,36.868881,56.979957,-0.271643,-0.059779,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000000 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,trunk_lean,marginal_spline,45,21,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.176334 <= 0 (direction: decreasing)
+n3d,OL,0,contact,trunk_lean,marginal_spline_adjusted,45,21,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.259031 <= 0 (direction: decreasing)
+n3d,OL,0,contact,trunk_lean,within_player_hinge,27,13,7.073920,-6.267607,7.073920,0.082852,-0.361129,increasing,ok,
+n3d,OL,0,contact,trunk_lean,within_player_marginal_spline,27,13,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.085436)
+n3d,OL,0,contact,wrist_elev,hinge,45,21,-0.882993,-0.905954,-0.452377,7.712113,0.412770,increasing,ok,
+n3d,OL,0,contact,wrist_elev,hinge_adjusted,45,21,-0.905954,-0.905954,-0.452377,16.099273,2.189357,increasing,ok,
+n3d,OL,0,contact,wrist_elev,marginal_spline,45,21,-0.801990,-1.103987,-0.243529,,,increasing,ok,
+n3d,OL,0,contact,wrist_elev,marginal_spline_adjusted,45,21,-0.230520,-0.841882,-0.217063,,,increasing,ok,
+n3d,OL,0,contact,wrist_elev,within_player_hinge,27,13,,-0.257037,0.214797,1.836828,-6.389287,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.152115 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,wrist_elev,within_player_marginal_spline,27,13,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.138607 <= 0 (direction: decreasing)
+n3d,OL,0,contact,elbow,hinge,45,21,99.425675,78.147096,109.209212,0.055212,-0.099766,increasing,ok,
+n3d,OL,0,contact,elbow,hinge_adjusted,45,21,101.202410,88.955910,106.224952,0.087192,-0.179166,increasing,ok,
+n3d,OL,0,contact,elbow,marginal_spline,45,21,91.371683,91.237993,97.953289,,,increasing,ok,
+n3d,OL,0,contact,elbow,marginal_spline_adjusted,45,21,92.552546,85.059811,98.510989,,,increasing,ok,
+n3d,OL,0,contact,elbow,within_player_hinge,27,13,2.278901,-11.177193,15.382658,0.133299,-0.054815,increasing,ok,
+n3d,OL,0,contact,elbow,within_player_marginal_spline,27,13,3.624954,-0.390734,10.321705,,,increasing,ok,
+n3d,OL,0,contact,knee,hinge,45,21,,101.422712,130.060293,-0.037171,0.066787,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.109112 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,knee,hinge_adjusted,45,21,,107.661222,125.094071,-0.157425,0.079555,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,0,contact,knee,marginal_spline,45,21,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.052456 <= 0 (direction: decreasing)
+n3d,OL,0,contact,knee,marginal_spline_adjusted,45,21,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.063933 <= 0 (direction: decreasing)
+n3d,OL,0,contact,knee,within_player_hinge,27,13,,-7.425207,9.061465,0.412418,-0.095988,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.027022 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,0,contact,knee,within_player_marginal_spline,27,13,0.706627,-0.213895,5.616075,,,increasing,ok,
+n3d,OL,2,plus_0.25s,trunk_lean,hinge,45,21,,30.872559,35.757389,0.879395,-0.072598,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.176707 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,trunk_lean,hinge_adjusted,44,20,,30.813906,49.560899,1.114290,-0.069236,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.119998 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,trunk_lean,marginal_spline,45,21,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.072678 <= 0 (direction: decreasing)
+n3d,OL,2,plus_0.25s,trunk_lean,marginal_spline_adjusted,44,20,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.058940 <= 0 (direction: decreasing)
+n3d,OL,2,plus_0.25s,trunk_lean,within_player_hinge,27,13,,-5.640575,4.525861,-0.010924,21.308051,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.017530 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,trunk_lean,within_player_marginal_spline,27,13,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.062664)
+n3d,OL,2,plus_0.25s,wrist_elev,hinge,45,21,,-0.872623,-0.384866,-32.484312,1.716861,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,2,plus_0.25s,wrist_elev,hinge_adjusted,44,20,,-0.873944,-0.389853,-23.600421,2.040134,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,2,plus_0.25s,wrist_elev,marginal_spline,45,21,-0.054188,-0.984180,0.026393,,,increasing,ok,
+n3d,OL,2,plus_0.25s,wrist_elev,marginal_spline_adjusted,44,20,0.009220,-0.800836,0.001823,,,increasing,ok,
+n3d,OL,2,plus_0.25s,wrist_elev,within_player_hinge,27,13,,-0.210038,0.179171,-30.503018,6.728551,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,2,plus_0.25s,wrist_elev,within_player_marginal_spline,27,13,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.019767)
+n3d,OL,2,plus_0.25s,elbow,hinge,45,21,104.275629,75.861528,110.050793,0.035389,-0.009840,increasing,ok,
+n3d,OL,2,plus_0.25s,elbow,hinge_adjusted,44,20,107.979231,75.750801,110.393989,0.043099,-0.023696,increasing,ok,
+n3d,OL,2,plus_0.25s,elbow,marginal_spline,45,21,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.012401)
+n3d,OL,2,plus_0.25s,elbow,marginal_spline_adjusted,44,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.018766)
+n3d,OL,2,plus_0.25s,elbow,within_player_hinge,27,13,,-10.095947,10.358326,0.456223,-0.054092,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.083105 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,elbow,within_player_marginal_spline,27,13,1.500291,-0.499941,4.500639,,,increasing,ok,
+n3d,OL,2,plus_0.25s,knee,hinge,45,21,,108.228452,134.408705,-0.016356,0.048704,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.061692 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,knee,hinge_adjusted,44,20,,108.159933,134.492585,-0.027854,0.105782,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.003852 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,knee,marginal_spline,45,21,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.015416 <= 0 (direction: decreasing)
+n3d,OL,2,plus_0.25s,knee,marginal_spline_adjusted,44,20,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.042130)
+n3d,OL,2,plus_0.25s,knee,within_player_hinge,27,13,,-10.524314,9.835289,-0.047937,0.730562,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.115259 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,2,plus_0.25s,knee,within_player_marginal_spline,27,13,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.036412)
+n3d,OL,5,plus_0.50s,trunk_lean,hinge,45,21,39.251564,21.669838,51.781712,0.089772,-0.051648,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,hinge_adjusted,45,21,46.901692,21.669838,51.781712,0.140647,-0.149746,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,marginal_spline,45,21,39.577773,36.782772,43.176430,,,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,marginal_spline_adjusted,45,21,42.272866,35.817427,49.865467,,,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,within_player_hinge,27,13,15.359420,-15.111650,16.711916,0.082893,-0.707814,increasing,ok,
+n3d,OL,5,plus_0.50s,trunk_lean,within_player_marginal_spline,27,13,3.973629,-0.349964,12.824060,,,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,hinge,45,21,,-0.813435,-0.125432,21.930084,-0.153665,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.012552 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,wrist_elev,hinge_adjusted,45,21,-0.813435,-0.813435,-0.642003,27.185836,0.056847,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,marginal_spline,45,21,-1.023267,-0.995290,-0.039429,,,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,marginal_spline_adjusted,45,21,-0.591734,-0.995290,-0.048116,,,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,within_player_hinge,27,13,0.156389,-0.294790,0.265963,1.994583,-4.820413,increasing,ok,
+n3d,OL,5,plus_0.50s,wrist_elev,within_player_marginal_spline,27,13,-0.126820,-0.469223,0.142714,,,increasing,ok,
+n3d,OL,5,plus_0.50s,elbow,hinge,45,21,,84.915781,112.287678,-0.036967,0.124199,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.042953 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,elbow,hinge_adjusted,45,21,,83.284470,112.287678,-0.057093,0.120542,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.001966 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,elbow,marginal_spline,45,21,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.044960)
+n3d,OL,5,plus_0.50s,elbow,marginal_spline_adjusted,45,21,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.012309 <= 0 (direction: decreasing)
+n3d,OL,5,plus_0.50s,elbow,within_player_hinge,27,13,,-12.475255,14.725347,-0.740165,0.032015,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,OL,5,plus_0.50s,elbow,within_player_marginal_spline,27,13,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.023693 <= 0 (direction: decreasing)
+n3d,OL,5,plus_0.50s,knee,hinge,45,21,,112.388592,133.325218,-0.092422,0.093279,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.076034 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,knee,hinge_adjusted,45,21,,112.388592,133.325218,-0.090019,0.077841,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.007427 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,knee,marginal_spline,45,21,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.038029 <= 0 (direction: decreasing)
+n3d,OL,5,plus_0.50s,knee,marginal_spline_adjusted,45,21,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.059240 <= 0 (direction: decreasing)
+n3d,OL,5,plus_0.50s,knee,within_player_hinge,27,13,,-3.981019,3.838082,-2.042187,0.146633,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.344522 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,OL,5,plus_0.50s,knee,within_player_marginal_spline,27,13,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.474731 <= 0 (direction: decreasing)
+n3d,DL,0,contact,trunk_lean,hinge,38,16,,26.049229,65.300391,-0.056345,0.478632,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.215759 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,trunk_lean,hinge_adjusted,38,16,,63.244770,65.300391,-0.085902,0.724927,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.095590 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,trunk_lean,marginal_spline,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.141769 <= 0 (direction: decreasing)
+n3d,DL,0,contact,trunk_lean,marginal_spline_adjusted,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.187152 <= 0 (direction: decreasing)
+n3d,DL,0,contact,trunk_lean,within_player_hinge,15,8,,-13.831913,13.036603,-6.559556,-0.044557,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.211543 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,trunk_lean,within_player_marginal_spline,15,8,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.428595 <= 0 (direction: decreasing)
+n3d,DL,0,contact,wrist_elev,hinge,38,16,,-0.935489,-0.838946,187.839127,-0.769164,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.058024 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,wrist_elev,hinge_adjusted,38,16,,-0.935489,-0.838946,184.331734,-0.695386,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.047524 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,wrist_elev,marginal_spline,38,16,-0.713433,-1.022127,-0.357033,,,increasing,ok,
+n3d,DL,0,contact,wrist_elev,marginal_spline_adjusted,38,16,-0.677643,-1.006943,-0.408183,,,increasing,ok,
+n3d,DL,0,contact,wrist_elev,within_player_hinge,15,8,,-0.252350,0.304680,77.238297,-2.350895,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.131664 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,wrist_elev,within_player_marginal_spline,15,8,-0.021862,-0.130642,0.201753,,,increasing,ok,
+n3d,DL,0,contact,elbow,hinge,38,16,,79.284165,125.081185,0.170991,-0.040205,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.231594 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,elbow,hinge_adjusted,38,16,,79.284165,108.010377,0.203275,-0.053983,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.004172 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,elbow,marginal_spline,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.119948 <= 0 (direction: decreasing)
+n3d,DL,0,contact,elbow,marginal_spline_adjusted,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.150593 <= 0 (direction: decreasing)
+n3d,DL,0,contact,elbow,within_player_hinge,15,8,,-15.407910,15.407910,-6.041179,-0.069631,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.428550 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,elbow,within_player_marginal_spline,15,8,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.519524 <= 0 (direction: decreasing)
+n3d,DL,0,contact,knee,hinge,38,16,,94.946433,119.834179,-0.006062,0.125898,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.022685 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,0,contact,knee,hinge_adjusted,38,16,,94.946433,119.834179,0.013530,0.162446,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,DL,0,contact,knee,marginal_spline,38,16,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.038095)
+n3d,DL,0,contact,knee,marginal_spline_adjusted,38,16,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.040232)
+n3d,DL,0,contact,knee,within_player_hinge,15,8,8.252259,6.631625,9.166560,0.081221,-8.240938,increasing,ok,
+n3d,DL,0,contact,knee,within_player_marginal_spline,15,8,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.062220 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,trunk_lean,hinge,38,16,,25.951556,55.520679,-0.160266,0.086112,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.465704 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,trunk_lean,hinge_adjusted,38,16,,35.433740,53.809815,-0.258669,0.096042,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.622084 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,trunk_lean,marginal_spline,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.352210 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,trunk_lean,marginal_spline_adjusted,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.521830 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,trunk_lean,within_player_hinge,15,8,,-9.218928,13.323962,-0.025105,-0.214209,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.546470 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,trunk_lean,within_player_marginal_spline,15,8,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.483530 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,wrist_elev,hinge,37,16,-0.833459,-0.883222,-0.505857,213.087677,1.322353,increasing,ok,
+n3d,DL,2,plus_0.25s,wrist_elev,hinge_adjusted,37,16,-0.833459,-0.883222,-0.251067,189.144085,3.704819,increasing,ok,
+n3d,DL,2,plus_0.25s,wrist_elev,marginal_spline,37,16,-0.459814,-0.595284,0.156515,,,increasing,ok,
+n3d,DL,2,plus_0.25s,wrist_elev,marginal_spline_adjusted,37,16,-0.072012,-1.013186,-0.231550,,,increasing,ok,
+n3d,DL,2,plus_0.25s,wrist_elev,within_player_hinge,13,7,,-0.196620,0.196620,2.842969,100.351864,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,DL,2,plus_0.25s,wrist_elev,within_player_marginal_spline,13,7,0.216883,-0.050901,0.219096,,,increasing,ok,
+n3d,DL,2,plus_0.25s,elbow,hinge,37,16,,114.569389,120.065174,-0.019104,0.540981,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.128019 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,elbow,hinge_adjusted,37,16,,114.569389,120.065174,-0.036153,0.572023,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.002165 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,elbow,marginal_spline,37,16,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.034021)
+n3d,DL,2,plus_0.25s,elbow,marginal_spline_adjusted,37,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.015287 <= 0 (direction: decreasing)
+n3d,DL,2,plus_0.25s,elbow,within_player_hinge,13,7,,-15.071473,15.046452,0.602223,-0.011630,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.074980 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,elbow,within_player_marginal_spline,13,7,-1.209228,-3.593892,22.372448,,,increasing,ok,
+n3d,DL,2,plus_0.25s,knee,hinge,38,16,,101.455297,127.297560,-0.004343,0.095156,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.014553 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,2,plus_0.25s,knee,hinge_adjusted,38,16,,101.455297,127.297560,-0.100028,0.088581,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,DL,2,plus_0.25s,knee,marginal_spline,38,16,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.046186)
+n3d,DL,2,plus_0.25s,knee,marginal_spline_adjusted,38,16,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.074255)
+n3d,DL,2,plus_0.25s,knee,within_player_hinge,15,8,3.129503,-4.677642,4.670774,0.623574,-0.875853,increasing,ok,
+n3d,DL,2,plus_0.25s,knee,within_player_marginal_spline,15,8,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.071192)
+n3d,DL,5,plus_0.50s,trunk_lean,hinge,38,16,,17.467866,41.507039,-0.027348,0.104289,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.103630 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,trunk_lean,hinge_adjusted,38,16,,17.467866,41.507039,-0.026168,0.128168,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.004382 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,trunk_lean,marginal_spline,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.022080 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,trunk_lean,marginal_spline_adjusted,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.000154 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,trunk_lean,within_player_hinge,15,8,12.701120,-12.701120,12.701120,0.024012,-1.112114,increasing,ok,
+n3d,DL,5,plus_0.50s,trunk_lean,within_player_marginal_spline,15,8,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.003320 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,wrist_elev,hinge,38,16,,-0.833833,-0.038383,-21.312958,-0.028586,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.003874 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,wrist_elev,hinge_adjusted,38,16,-0.156030,-0.833833,-0.038383,1.321698,-7.102089,increasing,ok,
+n3d,DL,5,plus_0.50s,wrist_elev,marginal_spline,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.094212 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,wrist_elev,marginal_spline_adjusted,38,16,-0.958845,-0.958845,-0.005172,,,increasing,ok,
+n3d,DL,5,plus_0.50s,wrist_elev,within_player_hinge,15,8,,-0.336903,0.357714,-135.015017,1.777150,increasing,no_saturation,slope after the break is not lower than before (b2 >= 0)
+n3d,DL,5,plus_0.50s,wrist_elev,within_player_marginal_spline,15,8,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.150457 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,elbow,hinge,38,16,,69.134641,114.251165,-0.023153,0.052262,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.117175 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,elbow,hinge_adjusted,38,16,,69.134641,114.251165,-0.023401,0.078798,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.087230 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,elbow,marginal_spline,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.025838 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,elbow,marginal_spline_adjusted,38,16,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.036835)
+n3d,DL,5,plus_0.50s,elbow,within_player_hinge,15,8,,-12.130917,14.531730,-0.003230,3.992273,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.015575 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,elbow,within_player_marginal_spline,15,8,,,,,,increasing,not_reached,marginal gain never falls below 0.01 per step within the observed range (g at the last interval = 0.025435)
+n3d,DL,5,plus_0.50s,knee,hinge,38,16,,101.828750,131.930364,0.442256,-0.061318,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.186008 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,knee,hinge_adjusted,38,16,,101.828750,110.113187,0.648095,-0.085894,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.186960 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,knee,marginal_spline,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.047219 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,knee,marginal_spline_adjusted,38,16,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.073820 <= 0 (direction: decreasing)
+n3d,DL,5,plus_0.50s,knee,within_player_hinge,15,8,,-11.240950,-2.640298,0.964051,-0.209377,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.427839 <= 0 (direction: decreasing); the threshold is not applicable
+n3d,DL,5,plus_0.50s,knee,within_player_marginal_spline,15,8,,,,,,decreasing,not_applicable_direction,central slope p(q75) - p(q25) = -0.213561 <= 0 (direction: decreasing)

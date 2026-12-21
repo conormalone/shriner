@@ -49,6 +49,19 @@ except Exception:  # pragma: no cover - Windows has no resource module
 
 SEED = 42
 REPO = Path(__file__).resolve().parents[1]
+
+
+def _load_population_module():
+    """Import the sibling analysis_population module by file path (single source of truth)."""
+    import importlib.util
+    path = Path(__file__).resolve().parent / "analysis_population.py"
+    spec = importlib.util.spec_from_file_location("analysis_population", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+analysis_population = _load_population_module()
 RAW = Path(os.environ.get("SHRINE_RAW", str(Path.home() / "data" / "shrine")))
 ART = Path(os.environ.get("SHRINE_ARTIFACTS", str(REPO / "artifacts")))
 OUT = Path(os.environ.get("SHRINE_OUTPUTS", str(REPO / "outputs")))
@@ -603,7 +616,7 @@ def resolve_body3d_root():
             RAW / "body3d",
             REPO / "body3d",
             REPO.parent / "body3d",
-            Path("/mnt/project_data/body3d_sample"),
+            Path("/mnt/projectdata/body3d_sample"),
             Path.home() / "data" / "body3d_sample",
         ]
     tried = []
@@ -1100,7 +1113,8 @@ def make_contact_plot(ids, data, d_value, path):
 # --------------------------------------------------------------------------------------
 # feature_definitions.md
 # --------------------------------------------------------------------------------------
-def write_feature_definitions(path, meta, cutoff_hz, cutoff_source, defs, coverage, d_value):
+def write_feature_definitions(path, meta, cutoff_hz, cutoff_source, defs, coverage, d_value,
+                              population=None):
     reg = FEATURE_REGISTRY()
     field_line_coverage = field_line_coverage_text()
     lines = []
@@ -1112,6 +1126,13 @@ def write_feature_definitions(path, meta, cutoff_hz, cutoff_source, defs, covera
     lines.append(f"- Git commit: {meta.get('git_commit') if meta.get('git_commit') else 'none'}")
     lines.append(f"- Generated at (UTC): {meta.get('generated_at_utc') if meta.get('generated_at_utc') else 'none'}")
     lines.append(f"- Body3d smoothing cutoff: {cutoff_hz} Hz (source: {cutoff_source})")
+    if population:
+        lines.append(
+            f"- Analysis population: set A clips only (`{population['id']}`, rule in "
+            f"`{population['source']}`): {population['n_clips_analysis']} clips of "
+            f"{population['n_clips_all']} all, {population['n_reps_analysis']} reps in of "
+            f"{population['n_reps_all']} all; every coverage denominator below is the set A "
+            "row count.")
     lines.append("- Coverage numbers in this file come from the run that wrote it; re-running on a "
                  "different body3d root updates the coverage table.")
     lines.append("")
@@ -1180,8 +1201,10 @@ def field_line_coverage_text():
         n_total = int(fl["n_clips_total"])
         sh = fl.get("share_clip_frames_with_any_line")
         if sh is None:
-            return f"{n_with}/{n_total} clips (frame share with a line not reported)"
-        return f"{n_with}/{n_total} clips ({100.0 * float(sh):.1f}% of frames have a line)"
+            return (f"{n_with}/{n_total} canonical clips (all sets; frame share with a line not "
+                    "reported)")
+        return (f"{n_with}/{n_total} canonical clips (all sets; {100.0 * float(sh):.1f}% of "
+                "frames have a line)")
     except Exception:
         return ("the clips in this run (audit.masks.field_lines unavailable in "
                 "outputs/numbers.json, so the coverage numbers are not stated here)")
@@ -1238,10 +1261,15 @@ def main():
     clips = pd.read_parquet(ART / "clips.parquet")
     clips["clip_id"] = clips["clip_id"].astype(str)
     clips["rep_id"] = clips["rep_id"].astype(str)
-    clips = clips.sort_values("clip_id").reset_index(drop=True)
     reps = pd.read_parquet(ART / "reps.parquet")
     reps["rep_id"] = reps["rep_id"].astype(str)
+    # analysis population: set A clips only (single source of truth: analysis_population.py)
+    population = analysis_population.population_record(clips, reps)
+    clips, reps = analysis_population.filter_population(clips, reps)
+    clip_ids_a = set(clips["clip_id"].astype(str).tolist())
     clean_rows = int(pq.ParquetFile(ART / "clean_trajectories.parquet").metadata.num_rows)
+    log(f"[03] population {population['id']}: clips {len(clips)}/{population['n_clips_all']} "
+        f"reps {len(reps)}/{population['n_reps_all']}")
     log(f"[03] clips={len(clips)} reps={len(reps)} clean_trajectories_rows={clean_rows}")
 
     # ---------------- body3d root + names ----------------
@@ -1263,6 +1291,8 @@ def main():
     id_closer = 0
     for i, c in clips.iterrows():
         cid = str(c["clip_id"])
+        if cid not in clip_ids_a:  # defensive: clips is the A-only analysis population
+            continue
         has_b3d = bool(b3d_root is not None and (b3d_root / f"{cid}.npz").is_file())
         df = pq.read_table(ART / "clean_trajectories.parquet",
                            filters=[("clip_id", "==", cid)],
@@ -1903,6 +1933,7 @@ def main():
         if not isinstance(existing, dict):
             existing = {}
     new_obj = dict(existing)
+    new_obj["population"] = population
     new_obj["features"] = features_block
     num_path.parent.mkdir(parents=True, exist_ok=True)
     num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
@@ -1910,7 +1941,7 @@ def main():
 
     # ---------------- feature_definitions.md ----------------
     write_feature_definitions(md_path, features_block["meta"], cutoff_hz, cutoff_source, defs,
-                              features_block["feature_coverage"], d_value)
+                              features_block["feature_coverage"], d_value, population=population)
     log(f"[write] {md_path}")
 
     log(f"[03] rows: features={n_rows_features} outcomes={len(outcome_rows)} "

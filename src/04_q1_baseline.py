@@ -52,6 +52,19 @@ except Exception:  # pragma: no cover - Windows has no resource module
 
 SEED = 42
 REPO = Path(__file__).resolve().parents[1]
+
+
+def _load_population_module():
+    """Import the sibling analysis_population module by file path (single source of truth)."""
+    import importlib.util
+    path = Path(__file__).resolve().parent / "analysis_population.py"
+    spec = importlib.util.spec_from_file_location("analysis_population", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+analysis_population = _load_population_module()
 RAW = Path(os.environ.get("SHRINE_RAW", str(Path.home() / "data" / "shrine")))
 ART = Path(os.environ.get("SHRINE_ARTIFACTS", str(REPO / "artifacts")))
 OUT = Path(os.environ.get("SHRINE_OUTPUTS", str(REPO / "outputs")))
@@ -1656,6 +1669,33 @@ def write_md(path, obj):
       f"`{meta.get('generated_at_utc') or 'none'}`.")
     a(f"- clips {inp.get('n_clips')}, reps {inp.get('n_reps')}, feature rows "
       f"{inp.get('features_rows')}, years {inp.get('years')} (n_years = {inp.get('n_years')}).")
+    pop = obj.get("population") or {}
+    if pop:
+        cs = pop.get("n_reps_by_clip_sets") or {}
+        br = pop.get("by_role") or {}
+        a(f"- analysis population: `{pop.get('id')}` (set {pop.get('set')} clips) — "
+          f"{pop.get('rule')}.")
+        a(f"- clips in the analysis population {pop.get('n_clips_analysis')}/"
+          f"{pop.get('n_clips_all')} all (excluded {pop.get('n_clips_excluded')}); reps "
+          f"{pop.get('n_reps_analysis')}/{pop.get('n_reps_all')} all (excluded "
+          f"{pop.get('n_reps_excluded')}: A-only {cs.get('A_only')}, mixed A and B "
+          f"{cs.get('mixed_A_and_B')}, B-only {cs.get('B_only')}; mixed reps keep their A clip "
+          f"and lose their B clip: {pop.get('n_reps_kept_with_B_clip_dropped')} reps / "
+          f"{pop.get('n_clips_excluded_from_mixed_reps')} clips).")
+        for role in ROLES:
+            d = br.get(role) or {}
+            a(f"- {role} labelled reps: {d.get('labelled_analysis')}/{d.get('n_reps_analysis')} "
+              f"in the analysis population (labelled all sets {d.get('labelled_all')}/"
+              f"{d.get('n_reps_all')}, dropped {d.get('labelled_excluded')}; share labelled "
+              f"{d.get('share_labelled_analysis')}).")
+        a("- dropped by period: " + "; ".join(
+            f"{p}: reps out {d.get('n_reps_excluded')}/{d.get('n_reps_all')}, clips A "
+            f"{d.get('n_clips_A')}/{d.get('n_clips_all')}, labelled OL in "
+            f"{(d.get('by_role') or {}).get('OL', {}).get('labelled_analysis')}/"
+            f"{(d.get('by_role') or {}).get('OL', {}).get('labelled_all')}, labelled DL in "
+            f"{(d.get('by_role') or {}).get('DL', {}).get('labelled_analysis')}/"
+            f"{(d.get('by_role') or {}).get('DL', {}).get('labelled_all')}"
+            for p, d in (pop.get("by_period") or {}).items()) + ".")
     a(f"- label mapping `{inp.get('label_mapping_version')}` — labels are PROVISIONAL "
       f"(provisional, D14). Labelled reps: OL {inp.get('n_reps_label_ol')}/{inp.get('n_reps')}, "
       f"DL {inp.get('n_reps_label_dl')}/{inp.get('n_reps')}.")
@@ -2628,6 +2668,7 @@ def recompute_rows(variant="base", clip_ids=None, clean_path=None):
     clean_path = Path(clean_path) if clean_path is not None else (ART / "clean_trajectories.parquet")
     clips = pd.read_parquet(ART / "clips.parquet")
     reps = pd.read_parquet(ART / "reps.parquet")
+    clips, reps = analysis_population.filter_population(clips, reps)
     b3d_root, _tried = f03.resolve_body3d_root()
     b3d_names, _src = f03.resolve_b3d_names(b3d_root)
     cutoff = _cutoff_hz()
@@ -2822,8 +2863,21 @@ def main():
     if miss_out:
         raise RuntimeError(f"outcomes.parquet at {required['outcomes.parquet']} is missing "
                            f"required columns: {miss_out}. Set SHRINE_ARTIFACTS (currently {ART}).")
-    log(f"[04] clips={len(clips)} reps={len(reps)} features_rows={len(features)} "
+    log(f"[04] canonical clips={len(clips)} reps={len(reps)} features_rows={len(features)} "
         f"outcomes={len(outcomes)}")
+    # analysis population: set A clips only (single source of truth: analysis_population.py)
+    population = analysis_population.population_record(
+        pd.read_parquet(required["clips.parquet"]), pd.read_parquet(required["reps.parquet"]))
+    clips, reps = analysis_population.filter_population(clips, reps)
+    clip_ids_a = set(clips["clip_id"].astype(str).tolist())
+    n_features_all = int(len(features))
+    n_outcomes_all = int(len(outcomes))
+    features = features[features["clip_id"].astype(str).isin(clip_ids_a)].reset_index(drop=True)
+    outcomes = outcomes[outcomes["clip_id"].astype(str).isin(clip_ids_a)].reset_index(drop=True)
+    log(f"[04] population {population['id']}: clips {len(clips)}/{population['n_clips_all']} "
+        f"reps {len(reps)}/{population['n_reps_all']}; features joined "
+        f"{len(features)}/{n_features_all} rows, outcomes joined "
+        f"{len(outcomes)}/{n_outcomes_all} rows (rows of non-A clips are never read)")
 
     b3d_root, b3d_tried = f03.resolve_body3d_root()
     b3d_names, kp_src = f03.resolve_b3d_names(b3d_root)
@@ -3095,6 +3149,7 @@ def main():
 
     obj = {
         "meta": meta,
+        "population": population,
         "inputs": inputs,
         "definition": definitions(cutoff_hz, cutoff_source),
         "coverage": coverage,
@@ -3147,6 +3202,7 @@ def main():
         log(f"[04] outputs/numbers.json not found at {num_path}: creating it with the "
             f"q1_baseline block only")
     new_obj = dict(existing)
+    new_obj["population"] = population
     new_obj["q1_baseline"] = obj
     num_path.parent.mkdir(parents=True, exist_ok=True)
     num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
