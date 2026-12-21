@@ -119,6 +119,22 @@ def forward_backward(log_start, log_trans, log_emiss):
     return loglike, gamma, xi
 
 
+def log_likelihood(log_start, log_trans, log_emiss):
+    """Scaled forward pass only; returns the sequence log-likelihood (sum of scale factors)."""
+    T, S = log_emiss.shape
+    scale = np.zeros(T)
+    a = log_start + log_emiss[0]
+    m = a.max(); a = a - m
+    scale[0] = m + np.log(np.exp(a).sum() + EPS)
+    log_alpha = a
+    for t in range(1, T):
+        a = logsumexp(log_alpha[:, None] + log_trans, axis=0) + log_emiss[t]
+        m = a.max(); a = a - m
+        scale[t] = m + np.log(np.exp(a).sum() + EPS)
+        log_alpha = a
+    return scale.sum()
+
+
 def viterbi(log_start, log_trans, log_emiss):
     T, S = log_emiss.shape
     delta = np.empty((T, S)); psi = np.zeros((T, S), dtype=np.int64)
@@ -190,12 +206,12 @@ def fit_single(obs_list, K, alpha=ALPHA, kappa=KAPPA, n_iter=N_ITER, tol=TOL, rn
     return {"mu": mu, "var": var, "T": T, "start": start, "ll": prev, "n_iter": it + 1}
 
 
-def fit_single_multi(obs_list, K, n_restarts=N_RESTARTS):
+def fit_single_multi(obs_list, K, n_restarts=N_RESTARTS, n_iter=N_ITER):
     """Restarts; returns (best_model, fits, stability, mean_dwell)."""
     fits = []
     for r in range(n_restarts):
         rng = np.random.default_rng(SEED + 1000 * r + 17 * K)
-        m = fit_single(obs_list, K, rng=rng)
+        m = fit_single(obs_list, K, n_iter=n_iter, rng=rng)
         fits.append(m)
     fits.sort(key=lambda m: m["ll"], reverse=True)
     best = fits[0]
@@ -234,7 +250,11 @@ def load_population_module():
 
 
 def build_sequences():
-    """Returns (sequences_by_role, population, meta). sequences_by_role[role] = list of (T,D) arrays."""
+    """Returns (sequences_by_role, years_by_role, population, meta).
+
+    sequences_by_role[role] = list of (T,D) arrays; years_by_role[role] is the parallel
+    list of year labels (from features.year) so leave-one-year-out folds can be built.
+    """
     apop = load_population_module()
     clips = pq.read_table(ART / "clips.parquet").to_pandas()
     reps = pq.read_table(ART / "reps.parquet").to_pandas()
@@ -246,11 +266,13 @@ def build_sequences():
     a_ids = set(clips["clip_id"].astype(str))
     feats = feats[feats["clip_id"].astype(str).isin(a_ids)]
     seqs = {"OL": [], "DL": []}
+    years = {"OL": [], "DL": []}
     dropped = 0
     n_clips = 0
     for cid, g in feats.groupby("clip_id", sort=True):
         n_clips += 1
         g = g.sort_values("bin_index")
+        year = g["year"].iloc[0]
         for role in ("OL", "DL"):
             sub = g[g["role"] == role].sort_values("bin_index")
             cols = ROLE_FEATURES[role]
@@ -259,7 +281,8 @@ def build_sequences():
                 dropped += 1
                 continue
             seqs[role].append(arr)
-    return seqs, population, {"n_clips": n_clips, "dropped_short": dropped}
+            years[role].append(year)
+    return seqs, years, population, {"n_clips": n_clips, "dropped_short": dropped}
 
 
 def zscore(obs_list):
@@ -270,6 +293,102 @@ def zscore(obs_list):
     std = np.maximum(std, 1e-6)
     scaled = [(o - mean) / std for o in obs_list]
     return scaled, mean, std
+
+
+def score_single(obs_list, model):
+    """Per-observation log-likelihood of obs_list under a fitted single-chain model."""
+    mu = model["mu"]; var = model["var"]; T = model["T"]; start = model["start"]
+    log_start = np.log(start + EPS); log_trans = np.log(T + EPS)
+    total_ll = 0.0; total_T = 0
+    for o in obs_list:
+        le = np.empty((len(o), mu.shape[0]))
+        for k in range(mu.shape[0]):
+            le[:, k] = log_normal_diag(o, mu[k], var[k])
+        total_ll += log_likelihood(log_start, log_trans, le)
+        total_T += len(o)
+    return total_ll / max(total_T, 1)
+
+
+def _decide_K(fits_by_k, ho, forced_k):
+    """Pure K decision (TASK.md step 4). ho: K -> list of per-year held-out log-likelihoods.
+
+    ho empty -> D12 one-year fallback.  Returns (chosen_K, fits_by_k, note).
+    """
+    fits = list(fits_by_k)
+    n_years = len(ho[next(iter(ho))]) if ho else 0
+    if forced_k is not None:
+        chosen = forced_k
+        note = f"K forced to {forced_k} via --k (overrides auto-selection)"
+    elif ho:
+        best_K = max(fits, key=lambda f: f["held_out_ll"])["K"]
+        se_best = float(np.std(ho[best_K]) / np.sqrt(len(ho[best_K])))
+        threshold = float(np.mean(ho[best_K])) - se_best
+        within = [f["K"] for f in fits if float(np.mean(ho[f["K"]])) >= threshold]
+        chosen = None
+        for K in sorted(within):
+            f = next(x for x in fits if x["K"] == K)
+            if f["ari_stability"] >= ARI_MIN and f["mean_dwell"] >= MIN_DWELL:
+                chosen = K
+                break
+        if chosen is None:
+            chosen = sorted(within)[0]
+        note = (f"leave-one-year-out ({n_years} folds): smallest K within 1 SE of best held-out "
+                f"year ll (best K={best_K}), ARI>=0.6 and dwell>=2")
+    else:
+        chosen = None
+        for f in fits:
+            if f["ari_stability"] >= ARI_MIN and f["mean_dwell"] >= MIN_DWELL:
+                chosen = f["K"]
+                break
+        if chosen is None:
+            chosen = fits[0]["K"]
+        note = "one year -> no held-out year (D12): smallest K with ari>=0.6 and dwell>=2"
+    for f in fits:
+        f["chosen"] = bool(f["K"] == chosen)
+    return chosen, fits, note
+
+
+def select_K(obs_list, years, k_range, forced_k=None, n_restarts=N_RESTARTS, n_iter=N_ITER):
+    """Choose K for one role (TASK.md step 4 K selection).
+
+    n_years == 1 -> D12 one-year fallback: smallest K with restart stability ARI >= 0.6
+    and mean dwell >= 2 bins (full-data fits).  n_years >= 2 -> inner leave-one-year-out:
+    for each K fit on the training years and score each left-out year; choose the smallest
+    K whose mean held-out-year log-likelihood is within one standard error of the best,
+    subject to ARI >= 0.6 and mean dwell >= 2 bins.  Returns (chosen_K, fits_by_k, note).
+    """
+    obs = list(obs_list)
+    yrs = list(years)
+    n_years = len(set(yrs))
+    fits_by_k = []
+    _ho = {}  # K -> list of per-year held-out per-observation log-likelihoods (unrounded)
+    for K in k_range:
+        best, fits, stability, mean_dwell = fit_single_multi(zscore(obs)[0], K, n_restarts=n_restarts, n_iter=n_iter)
+        entry = {"K": K, "n_restarts": len(fits), "best_ll": round(best["ll"], 6),
+                 "ari_stability": round(stability, 6), "mean_dwell": round(mean_dwell, 6),
+                 "n_iter": best["n_iter"], "chosen": False}
+        if n_years >= 2:
+            per_year = []
+            for y in sorted(set(yrs)):
+                tr_idx = [i for i, yy in enumerate(yrs) if yy != y]
+                ho_idx = [i for i, yy in enumerate(yrs) if yy == y]
+                tr = [obs[i] for i in tr_idx]
+                ho = [obs[i] for i in ho_idx]
+                tr_scaled, tmean, tstd = zscore(tr)
+                ho_scaled = [(o - tmean) / tstd for o in ho]
+                m, _, _, _ = fit_single_multi(tr_scaled, K, n_restarts=n_restarts, n_iter=n_iter)
+                per_year.append(score_single(ho_scaled, m))
+            _ho[K] = per_year
+            entry["held_out_ll"] = round(float(np.mean(per_year)), 6)
+            entry["held_out_ll_per_year"] = [round(float(v), 6) for v in per_year]
+            entry["held_out_ll_se"] = round(float(np.std(per_year) / np.sqrt(len(per_year))), 6)
+        else:
+            entry["held_out_ll"] = "not_estimable: one year"
+        fits_by_k.append(entry)
+        ho_repr = "not_estimable: one year" if isinstance(entry["held_out_ll"], str) else f"{entry['held_out_ll']:.4f}"
+        log(f"K={K} best_ll={best['ll']:.4f} ari={stability:.3f} dwell={mean_dwell:.2f} held_out_ll={ho_repr}")
+
+    return _decide_K(fits_by_k, _ho, forced_k)
 
 
 def parse_forced_k(spec):
@@ -297,9 +416,10 @@ def main():
     for p in (ART / "features.parquet", ART / "reps.parquet", ART / "clips.parquet"):
         if not p.exists():
             raise FileNotFoundError(f"missing {p} (set SHRINE_ARTIFACTS)")
-    seqs, population, meta = build_sequences()
+    seqs, years, population, meta = build_sequences()
     log(f"population {population['id']}: clips {population['n_clips_analysis']}/{population['n_clips_all']} "
         f"reps {population['n_reps_analysis']}/{population['n_reps_all']}; sequences OL={len(seqs['OL'])} DL={len(seqs['DL'])} "
+        f"years OL={sorted(set(years['OL']))} DL={sorted(set(years['DL']))} "
         f"(dropped short {meta['dropped_short']})")
     try:
         git_commit = __import__("subprocess").check_output(
@@ -322,30 +442,14 @@ def main():
         if len(obs_list) == 0:
             by_role[role] = {"reason": "no sequences"}
             continue
-        scaled, mean, std = zscore(obs_list)
-        fits_by_k = []
+        mean, std = zscore(obs_list)[1:]
         forced_k = forced.get(role) if forced else None
         k_range = [forced_k] if forced_k is not None else list(K_RANGE)
-        for K in k_range:
-            best, fits, stability, mean_dwell = fit_single_multi(scaled, K)
-            fits_by_k.append({"K": K, "n_restarts": len(fits), "best_ll": round(best["ll"], 6),
-                              "ari_stability": round(stability, 6), "mean_dwell": round(mean_dwell, 6),
-                              "n_iter": best["n_iter"]})
-            log(f"{role} K={K} best_ll={best['ll']:.4f} ari={stability:.3f} dwell={mean_dwell:.2f}")
-        # K selection: one year -> no held-out year -> smallest K with ARI>=0.6 and dwell>=2
-        sel = None
-        for f in fits_by_k:
-            if f["ari_stability"] >= ARI_MIN and f["mean_dwell"] >= MIN_DWELL:
-                sel = f["K"]
-                break
-        if sel is None:
-            sel = fits_by_k[0]["K"]
+        sel, fits_by_k, note = select_K(obs_list, years[role], k_range, forced_k=forced_k)
         chosen[role] = sel
         by_role[role] = {"scaler_mean": [round(x, 6) for x in mean], "scaler_std": [round(x, 6) for x in std],
                          "fits_by_K": fits_by_k, "chosen_K": sel,
-                         "k_selection_note": (f"K forced to {forced_k} via --k (overrides one-year auto-selection)"
-                                             if forced_k is not None else
-                                             "one year -> no held-out year (D12): smallest K with ari>=0.6 and dwell>=2")}
+                         "k_selection_note": note}
     block["chosen_K"] = chosen
     block["by_role"] = by_role
     # state dictionary (raw-space) for the chosen K

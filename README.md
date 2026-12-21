@@ -12,6 +12,11 @@
     baseline: quantile bins, 2D surface, spline logistic, hinge and marginal-gain "enough",
     compensation, within-player, validation and robustness; needs the Phase 2 artifacts and
     optionally body3d)
+  - `notebooks/05_phase4_single_hmm.ipynb` (runs `src/05_single_hmm.py` — single-chain HMM per
+    role, leave-one-year-out K selection, `outputs/state_dictionary.csv`)
+  - `notebooks/06_phase4_chmm.ipynb` (runs `src/06_chmm.py` — the coupled model and the
+    uncoupled / one-way / fully-coupled comparison, leave-one-year-out on multi-year data; needs
+    notebook 05 first)
   - **Paths (standing rule, D33):** each notebook opens with one path cell holding explicit
     variables marked `your path/variable here` — `repo`, `raw`, `art` (default `repo/artifacts`),
     `out` (default `repo/outputs`) and, where body3d is used, `body3d_root` (folder of

@@ -1,6 +1,6 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-21 (PM, D41: Phase 4 single-chain + coupled HMM fitted on full data, final K = OL 3 / DL 4)
+Last updated: 2026-12-21 (PM, D42: Phase 4 notebooks 05/06 + multi-year leave-one-year-out path verified)
 
 ## Phase
 
@@ -41,6 +41,16 @@ Last updated: 2026-12-21 (PM, D41: Phase 4 single-chain + coupled HMM fitted on 
   out-of-sample coupling claim — one year has no held-out split). Fixed a `to_csv` `newline` bug
   (→ `lineterminator`). Noted a small (~1e-3) EM non-monotonicity (see D39) and a missing-player-id
   nuance in the state-sanity check (see D41). Test suite 86 green.
+- **Phase 4 notebooks + multi-year LOYO (D42, 2026-12-21).** Added
+  `notebooks/05_phase4_single_hmm.ipynb` and `notebooks/06_phase4_chmm.ipynb` (D20/D33 path-cell
+  style, no auto-discovery, Run All). The multi-year (leave-one-year-out) path was **not previously
+  implemented** — both `05` and `06` hardcoded the one-year behaviour. Implemented: (a) `05`
+  `select_K` now builds inner leave-one-year-out folds and chooses the smallest K within 1 SE of the
+  best held-out-year log-likelihood (ARI ≥ 0.6, dwell ≥ 2), with the D12 one-year fallback only when
+  there is a single year; `build_sequences` now returns year labels. (b) `06` `run_comparison` now
+  runs the uncoupled/one-way/fully-coupled comparison by held-out **year** on multi-year data
+  (in-sample descriptive on one year). Added `TestPhase4MultiYear` (6 tests) exercising the
+  multi-year path on synthetic data, plus `test_notebooks_phase4`. Notebook count 4 → 6.
 - **Next: step 5 (evaluation, `07_evaluate.py`)** — outcome-prediction with forward-filtered state
   posteriors, the static-contact baseline (Q1) vs. coupled-state features, leave-one-year-out with
   player-disjoint assertion, hypotheses in `hypotheses.md` before testing.

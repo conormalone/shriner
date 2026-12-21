@@ -496,3 +496,27 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   frames (marginally over the 40 % one-player threshold); among **identified** players no state
   exceeds ~10 % (DL) / ~29 % (OL). So this is a missing-data concentration in one state, not a
   single-player overfit — flagged for Conor rather than treated as a hard failure.
+
+## D42 — Phase 4 notebooks + multi-year leave-one-year-out path (2026-12-21, PM)
+
+- **Context:** Conor's interface is notebook-first (D20/D33); Phase 4 code (05/06) was pushed
+  (8e80c51) with no notebooks, and the multi-year LOYO code path had never been verified (the Pi
+  release has a single year, 2026, so only the D12 one-year fallback had ever run).
+- **Notebooks added:** `notebooks/05_phase4_single_hmm.ipynb` and `notebooks/06_phase4_chmm.ipynb`,
+  path-cell style identical to 01–04 (explicit `repo`/`raw`/`art`/`out` marked
+  `your path/variable here`, no auto-discovery; `raw` is declared but 05/06 do not read it).
+  Run All, no CLI; the run cell passes `SHRINE_*` to the script.
+- **Finding (flag):** the multi-year LOYO path was **not implemented** — `05` K selection always
+  applied the one-year fallback (smallest K with ARI ≥ 0.6 and dwell ≥ 2) and `06` always ran the
+  comparison in-sample ("one year -> one fold"). Neither read `year` at all.
+- **Fix:** (a) `05`: `build_sequences` now returns year labels; `select_K` builds inner
+  leave-one-year-out folds and picks the smallest K within 1 SE of the best held-out-year
+  log-likelihood (SE = std across years / √n_years, n_years ≥ 2), subject to ARI ≥ 0.6 and dwell
+  ≥ 2; the D12 fallback triggers only when there is a single year. Decision logic is a pure
+  `_decide_K` (unit-testable). (b) `06`: `run_comparison` runs the four-model comparison by
+  held-out **year** on multi-year data (in-sample descriptive on one year). Both expose
+  `n_restarts`/`n_iter` (defaults unchanged) so tests stay fast.
+- **Tests:** `TestPhase4MultiYear` (6 tests) exercises LOYO K selection (1-SE rule, unstable-skip
+  case) and the held-out-year comparison on synthetic multi-year data, plus `test_notebooks_phase4`;
+  notebook count 4 → 6. Method unchanged (seed 42, windows-safe, no new methodology).
+

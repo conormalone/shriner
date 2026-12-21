@@ -2831,7 +2831,7 @@ print("RESULT " + json.dumps({
 
     def test_all_notebooks_windows_safe_tokens(self):
         nbs = sorted((REPO / "notebooks").glob("*.ipynb"))
-        self.assertEqual(len(nbs), 4, [p.name for p in nbs])
+        self.assertEqual(len(nbs), 6, [p.name for p in nbs])
         for path in nbs:
             nb = json.loads(path.read_text(encoding="utf-8"))
             code = ["".join(c.get("source", [])) for c in nb.get("cells", [])
@@ -3864,15 +3864,17 @@ class TestPhase4(unittest.TestCase):
 
     def test_sequence_assembly_is_full_data(self):
         m = _load_f05()
-        seqs, population, meta = m.build_sequences()
+        seqs, years, population, meta = m.build_sequences()
         self.assertEqual(population["set"], "A+B")
         self.assertGreater(len(seqs["OL"]), 0)
         self.assertGreater(len(seqs["DL"]), 0)
-        # every sequence has the expected feature width and >= 2 bins
+        # every sequence has the expected feature width and >= 2 bins, and a year label
         for role in ("OL", "DL"):
-            for arr in seqs[role]:
+            self.assertEqual(len(seqs[role]), len(years[role]))
+            for arr, yr in zip(seqs[role], years[role]):
                 self.assertEqual(arr.shape[1], len(m.ROLE_FEATURES[role]))
                 self.assertGreaterEqual(arr.shape[0], 2)
+                self.assertIsNotNone(yr)
 
     def test_k_selection_one_year_no_crash(self):
         m = _load_f05()
@@ -3891,6 +3893,161 @@ class TestPhase4(unittest.TestCase):
         if sel is None:
             sel = fits[0]["K"]
         self.assertEqual(sel, 3)
+
+    def test_notebooks_phase4(self):
+        for name, script in (("05_phase4_single_hmm.ipynb", "05_single_hmm.py"),
+                             ("06_phase4_chmm.ipynb", "06_chmm.py")):
+            path = REPO / "notebooks" / name
+            self.assertTrue(path.exists(), f"missing notebook {path}")
+            nb = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(nb.get("nbformat"), 4, f"{name}: nbformat must be 4")
+            cells = nb.get("cells", [])
+            self.assertIsInstance(cells, list)
+            md = [c for c in cells if c.get("cell_type") == "markdown"]
+            code = [c for c in cells if c.get("cell_type") == "code"]
+            self.assertGreaterEqual(len(md), 1, f"{name}: needs at least 1 markdown cell")
+            self.assertGreaterEqual(len(code), 2, f"{name}: needs at least 2 code cells")
+            for i, cell in enumerate(code):
+                self.assertEqual(cell.get("outputs", []), [], f"{name} code cell {i}: outputs must be cleared")
+            joined = "\n".join("".join(c.get("source", [])) for c in code)
+            for token in (script, "SHRINE_RAW", "SHRINE_ARTIFACTS", "SHRINE_OUTPUTS", "sys.executable"):
+                self.assertIn(token, joined, f"{name}: does not reference {token}")
+
+
+class TestPhase4MultiYear(unittest.TestCase):
+    """Multi-year (leave-one-year-out) paths in 05/06, on synthetic multi-year data.
+
+    Exercises the LOYO K-selection (1-SE rule) and the held-out-year coupled comparison so the
+    multi-year path -- not just the one-year fallback -- runs in the suite.  No real artifacts
+    are read.
+    """
+
+    @staticmethod
+    def _planted_single(n_seq_per_year, length, seed=42):
+        """(obs, years) of a planted K=3 single-chain HMM over 3 years."""
+        rng = np.random.default_rng(seed)
+        K = 3
+        mu = np.array([[0.0], [4.0], [-4.0]])
+        var = np.full((K, 1), 0.3)
+        T = np.array([[0.85, 0.1, 0.05], [0.05, 0.85, 0.1], [0.1, 0.05, 0.85]])
+        start = np.array([1.0, 0.0, 0.0])
+        obs = []
+        years = []
+        for y in (2019, 2020, 2021):
+            for _ in range(n_seq_per_year):
+                z = int(rng.choice(K, p=start))
+                arr = np.empty((length, 1))
+                for t in range(length):
+                    arr[t] = rng.normal(mu[z], np.sqrt(var[z]))
+                    z = int(rng.choice(K, p=T[z]))
+                obs.append(arr)
+                years.append(y)
+        return obs, years
+
+    @staticmethod
+    def _planted_coupled(n_seq_per_year, length, seed=42):
+        """(joint, years) of a planted one-way coupling over 3 years."""
+        m6 = _load_f06()
+        rng = np.random.default_rng(seed)
+        mu = np.array([[0.0, 0.0], [5.0, 5.0], [-5.0, -5.0]])
+        var = np.full((3, 2), 0.5)
+        T_OL = np.array([[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]])
+        T_DL = np.zeros((3, 3, 3))
+        for w in range(3):
+            for z in range(3):
+                row = np.full(3, 0.05)
+                row[w] = 0.8
+                row[z] += 0.05
+                row[w] -= 0.05
+                T_DL[w, z] = row / row.sum()
+        joint = []
+        years = []
+        for y in (2019, 2020, 2021):
+            seqs = m6.simulate_coupled(3, 3, T_OL, T_DL, mu, var, mu, var,
+                                       np.array([1.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0]),
+                                       n_seq=n_seq_per_year, length=length, nan_frac=0.0, rng=rng)
+            for s in seqs:
+                joint.append(s)
+                years.append(y)
+        return joint, years
+
+    def test_k_selection_one_se_rule(self):
+        m = _load_f05()
+        fits = [
+            {"K": 3, "held_out_ll": 0.006, "ari_stability": 0.9, "mean_dwell": 3.0, "chosen": False},
+            {"K": 4, "held_out_ll": 0.007, "ari_stability": 0.9, "mean_dwell": 3.0, "chosen": False},
+            {"K": 5, "held_out_ll": 0.010, "ari_stability": 0.9, "mean_dwell": 3.0, "chosen": False},
+            {"K": 6, "held_out_ll": -0.100, "ari_stability": 0.9, "mean_dwell": 3.0, "chosen": False},
+        ]
+        # best K=5 (mean 0.010); K=3/4 means are within 1 SE of it, K=6 is far below.
+        ho = {
+            3: [0.007, 0.005, 0.006],
+            4: [0.006, 0.008, 0.007],
+            5: [0.020, 0.000, 0.010],
+            6: [-0.100, -0.100, -0.100],
+        }
+        chosen, fits, note = m._decide_K(fits, ho, None)
+        self.assertEqual(chosen, 3, "smallest K within 1 SE of best should be chosen")
+        self.assertIn("leave-one-year-out", note)
+        self.assertEqual(sum(f["chosen"] for f in fits), 1)
+
+    def test_k_selection_one_se_skips_unstable(self):
+        m = _load_f05()
+        fits = [
+            {"K": 3, "held_out_ll": 0.006, "ari_stability": 0.5, "mean_dwell": 3.0, "chosen": False},
+            {"K": 4, "held_out_ll": 0.007, "ari_stability": 0.9, "mean_dwell": 3.0, "chosen": False},
+            {"K": 5, "held_out_ll": 0.010, "ari_stability": 0.9, "mean_dwell": 3.0, "chosen": False},
+        ]
+        ho = {3: [0.007, 0.005, 0.006], 4: [0.006, 0.008, 0.007], 5: [0.020, 0.000, 0.010]}
+        chosen, fits, note = m._decide_K(fits, ho, None)
+        self.assertEqual(chosen, 4, "K=3 within 1 SE but unstable (ARI<0.6), so K=4")
+        self.assertEqual(sum(f["chosen"] for f in fits), 1)
+
+    def test_select_K_loyo_multi_year_runs(self):
+        m = _load_f05()
+        obs, years = self._planted_single(4, 20)
+        chosen, fits, note = m.select_K(obs, years, [3, 4, 5], n_restarts=2, n_iter=25)
+        self.assertIn("leave-one-year-out", note)
+        self.assertIn(chosen, (3, 4, 5))
+        for f in fits:
+            self.assertIsInstance(f["held_out_ll"], float)
+            self.assertIsInstance(f["held_out_ll_per_year"], list)
+            self.assertEqual(len(f["held_out_ll_per_year"]), 3)
+        self.assertEqual(sum(f["chosen"] for f in fits), 1)
+
+    def test_select_K_one_year_fallback(self):
+        m = _load_f05()
+        obs, years = self._planted_single(6, 20)
+        years = [2021] * len(obs)
+        chosen, fits, note = m.select_K(obs, years, [3, 4], n_restarts=2, n_iter=20)
+        self.assertIn("one year", note)
+        self.assertIn(chosen, (3, 4))
+        for f in fits:
+            self.assertEqual(f["held_out_ll"], "not_estimable: one year")
+        self.assertEqual(sum(f["chosen"] for f in fits), 1)
+
+    def test_run_comparison_loyo_multi_year(self):
+        m6 = _load_f06()
+        joint, years = self._planted_coupled(4, 20)
+        comparison, note, claim = m6.run_comparison(joint, years, 3, 3, n_restarts=2, n_iter=30)
+        self.assertIn("leave-one-year-out", note)
+        self.assertIsInstance(claim, bool)
+        for c in ("uncoupled", "one_way_dl_on_ol", "one_way_ol_on_dl", "coupled"):
+            self.assertIn(c, comparison)
+            self.assertIn("held_out_ll", comparison[c])
+            self.assertEqual(comparison[c]["n_folds"], 3)
+            self.assertEqual(len(comparison[c]["per_year"]), 3)
+            self.assertTrue(np.isfinite(comparison[c]["held_out_ll"]))
+
+    def test_run_comparison_one_year_in_sample(self):
+        m6 = _load_f06()
+        joint, years = self._planted_coupled(8, 20)
+        years = [2021] * len(joint)
+        comparison, note, claim = m6.run_comparison(joint, years, 3, 3, n_restarts=2, n_iter=30)
+        self.assertIn("in-sample", note)
+        for c in comparison:
+            self.assertIn("ll", comparison[c])
+            self.assertNotIn("held_out_ll", comparison[c])
 
 
 if __name__ == "__main__":

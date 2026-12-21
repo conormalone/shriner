@@ -211,6 +211,119 @@ def fit_coupled(seqs, K_OL, K_DL, coupling="coupled", alpha=ALPHA, kappa=KAPPA,
     return out
 
 
+def score_coupled(seqs, K_OL, K_DL, model):
+    """Per-observation held-out log-likelihood of joint sequences under a fitted model."""
+    S = K_OL * K_DL
+    lt = _log_trans(model["T_OL"], model["T_DL"], K_OL, K_DL)
+    log_start = np.log(model["start"] + EPS)
+    total_ll = 0.0; total_T = 0
+    for ol, dl in seqs:
+        le = np.empty((len(ol), S))
+        for z in range(K_OL):
+            for w in range(K_DL):
+                le[:, z * K_DL + w] = (f05.log_normal_diag(ol, model["mu_OL"][z], model["var_OL"][z])
+                                       + f05.log_normal_diag(dl, model["mu_DL"][w], model["var_DL"][w]))
+        total_ll += f05.log_likelihood(log_start, lt, le)
+        total_T += len(ol)
+    return total_ll / max(total_T, 1)
+
+
+def build_joint_sequences():
+    """Joint (OL, DL) sequences aligned by clip, with year labels.
+
+    Returns (joint, years, population): joint is a list of (ol, dl) arrays and years the
+    parallel list of year labels (from features.year), for leave-one-year-out folds.
+    """
+    import pyarrow.parquet as pq
+    import pandas as pd
+    apop = f05.load_population_module()
+    clips = pq.read_table(ART / "clips.parquet").to_pandas()
+    reps = pq.read_table(ART / "reps.parquet").to_pandas()
+    clips, reps = apop.filter_population(clips, reps)
+    population = apop.population_record(
+        pq.read_table(ART / "clips.parquet").to_pandas(),
+        pq.read_table(ART / "reps.parquet").to_pandas())
+    feats = pq.read_table(ART / "features.parquet").to_pandas()
+    a_ids = set(clips["clip_id"].astype(str))
+    feats = feats[feats["clip_id"].astype(str).isin(a_ids)]
+    joint = []
+    years = []
+    for cid, g in feats.groupby("clip_id", sort=True):
+        g = g.sort_values("bin_index")
+        ol = g[g["role"] == "OL"].sort_values("bin_index")[f05.OL_FEATURES].to_numpy(dtype=np.float64)
+        dl = g[g["role"] == "DL"].sort_values("bin_index")[f05.DL_FEATURES].to_numpy(dtype=np.float64)
+        n = min(len(ol), len(dl))
+        if n >= 2:
+            joint.append((ol[:n], dl[:n]))
+            years.append(g["year"].iloc[0])
+    return joint, years, population
+
+
+def run_comparison(joint, years, K_OL, K_DL, n_restarts=f05.N_RESTARTS, n_iter=N_ITER):
+    """Four-model comparison: uncoupled / one-way (DL on OL) / one-way reverse / fully coupled.
+
+    Multi-year: leave-one-year-out (held-out year) -- fit each model on the training years
+    and score the left-out year; the reported score is the mean held-out-year per-observation
+    log-likelihood.  One year: in-sample, descriptive (D12).  Returns (comparison, note,
+    coupling_claim).
+    """
+    couplings = ("uncoupled", "one_way_dl_on_ol", "one_way_ol_on_dl", "coupled")
+    n_years = len(set(years))
+    rng = np.random.default_rng(SEED)
+    if n_years <= 1:
+        ol_scaled, _, _ = f05.zscore([o for o, _ in joint])
+        dl_scaled, _, _ = f05.zscore([d for _, d in joint])
+        joint_scaled = list(zip(ol_scaled, dl_scaled))
+        warm_OL, _, _, _ = f05.fit_single_multi(ol_scaled, K_OL, n_restarts=n_restarts, n_iter=n_iter)
+        warm_DL, _, _, _ = f05.fit_single_multi(dl_scaled, K_DL, n_restarts=n_restarts, n_iter=n_iter)
+        comparison = {}
+        for coupling in couplings:
+            r = fit_coupled(joint_scaled, K_OL, K_DL, coupling=coupling,
+                            warm_OL=warm_OL, warm_DL=warm_DL, rng=rng, n_iter=n_iter)
+            comparison[coupling] = {"ll": round(r["ll"], 6), "n_iter": r["n_iter"]}
+            log(f"{coupling}: ll/obs={r['ll']:.4f} n_iter={r['n_iter']}")
+        note = "one year -> one fold: comparison is in-sample/descriptive (D12)"
+    else:
+        per_year = {c: [] for c in couplings}
+        for y in sorted(set(years)):
+            tr_idx = [i for i, yy in enumerate(years) if yy != y]
+            ho_idx = [i for i, yy in enumerate(years) if yy == y]
+            tr = [joint[i] for i in tr_idx]
+            ho = [joint[i] for i in ho_idx]
+            ol_tr, ol_mean, ol_std = f05.zscore([o for o, _ in tr])
+            dl_tr, dl_mean, dl_std = f05.zscore([d for _, d in tr])
+            tr_scaled = list(zip(ol_tr, dl_tr))
+            ho_scaled = list(zip([(o - ol_mean) / ol_std for o, _ in ho],
+                                 [(d - dl_mean) / dl_std for _, d in ho]))
+            warm_OL, _, _, _ = f05.fit_single_multi(ol_tr, K_OL, n_restarts=n_restarts, n_iter=n_iter)
+            warm_DL, _, _, _ = f05.fit_single_multi(dl_tr, K_DL, n_restarts=n_restarts, n_iter=n_iter)
+            for coupling in couplings:
+                r = fit_coupled(tr_scaled, K_OL, K_DL, coupling=coupling,
+                                warm_OL=warm_OL, warm_DL=warm_DL, rng=rng, n_iter=n_iter)
+                per_year[coupling].append(score_coupled(ho_scaled, K_OL, K_DL, r))
+        comparison = {}
+        for coupling in couplings:
+            vals = per_year[coupling]
+            comparison[coupling] = {
+                "held_out_ll": round(float(np.mean(vals)), 6),
+                "n_folds": n_years,
+                "per_year": {str(y): round(float(v), 6) for y, v in zip(sorted(set(years)), vals)},
+            }
+            log(f"{coupling}: held-out ll/obs (mean over {n_years} years)={np.mean(vals):.4f}")
+        note = (f"leave-one-year-out (held-out year): {n_years} folds; coupling claim requires "
+                f"coupled/one-way to beat uncoupled out of sample")
+
+    def _beats(c):
+        a = comparison[c]
+        b = comparison["uncoupled"]
+        if "held_out_ll" in a:
+            return a["held_out_ll"] > b["held_out_ll"]
+        return a["ll"] > b["ll"]
+
+    coupling_claim = _beats("coupled") or _beats("one_way_dl_on_ol") or _beats("one_way_ol_on_dl")
+    return comparison, note, coupling_claim
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-stamp", action="store_true")
@@ -220,32 +333,9 @@ def main():
     for p in (ART / "features.parquet", ART / "reps.parquet", ART / "clips.parquet"):
         if not p.exists():
             raise FileNotFoundError(f"missing {p} (set SHRINE_ARTIFACTS)")
-    seqs, population, meta = f05.build_sequences()
+    joint, years, population = build_joint_sequences()
     log(f"population {population['id']}: clips {population['n_clips_analysis']} "
-        f"sequences OL={len(seqs['OL'])} DL={len(seqs['DL'])}")
-    # align OL/DL sequences by clip: build joint sequences (same clip, same bins)
-    # (build_sequences returns per-role lists; re-derive joint pairs here)
-    import pyarrow.parquet as pq
-    import pandas as pd
-    apop = f05.load_population_module()
-    clips = pq.read_table(ART / "clips.parquet").to_pandas()
-    reps = pq.read_table(ART / "reps.parquet").to_pandas()
-    clips, reps = apop.filter_population(clips, reps)
-    feats = pq.read_table(ART / "features.parquet").to_pandas()
-    a_ids = set(clips["clip_id"].astype(str))
-    feats = feats[feats["clip_id"].astype(str).isin(a_ids)]
-    joint = []
-    for cid, g in feats.groupby("clip_id", sort=True):
-        ol = g[g["role"] == "OL"].sort_values("bin_index")[f05.OL_FEATURES].to_numpy(dtype=np.float64)
-        dl = g[g["role"] == "DL"].sort_values("bin_index")[f05.DL_FEATURES].to_numpy(dtype=np.float64)
-        n = min(len(ol), len(dl))
-        if n >= 2:
-            joint.append((ol[:n], dl[:n]))
-    log(f"joint sequences {len(joint)}")
-    # z-score per role (in-sample, one year)
-    ol_scaled, ol_mean, ol_std = f05.zscore([o for o, _ in joint])
-    dl_scaled, dl_mean, dl_std = f05.zscore([d for _, d in joint])
-    joint_scaled = [(o, d) for o, d in zip(ol_scaled, dl_scaled)]
+        f"joint sequences {len(joint)} years {sorted(set(years))}")
     # chosen K from numbers.json single_hmm (fallback to 3)
     K_OL = K_DL = 3
     num_path = OUT / "numbers.json"
@@ -263,19 +353,7 @@ def main():
         else:
             K_DL -= 1
     log(f"coupled K_OL={K_OL} K_DL={K_DL} joint={K_OL * K_DL}")
-    # warm-start: single-chain best fits for the chosen K
-    warm_OL, _, _, _ = f05.fit_single_multi(ol_scaled, K_OL)
-    warm_DL, _, _, _ = f05.fit_single_multi(dl_scaled, K_DL)
-    rng = np.random.default_rng(SEED)
-    comparison = {}
-    for coupling in ("uncoupled", "one_way_dl_on_ol", "one_way_ol_on_dl", "coupled"):
-        r = fit_coupled(joint_scaled, K_OL, K_DL, coupling=coupling,
-                        warm_OL=warm_OL, warm_DL=warm_DL, rng=rng)
-        comparison[coupling] = {"ll": round(r["ll"], 6), "n_iter": r["n_iter"]}
-        log(f"{coupling}: ll/obs={r['ll']:.4f} n_iter={r['n_iter']}")
-    coupling_claim = comparison["coupled"]["ll"] > comparison["uncoupled"]["ll"] or \
-        comparison["one_way_dl_on_ol"]["ll"] > comparison["uncoupled"]["ll"] or \
-        comparison["one_way_ol_on_dl"]["ll"] > comparison["uncoupled"]["ll"]
+    comparison, note, coupling_claim = run_comparison(joint, years, K_OL, K_DL)
     try:
         git_commit = __import__("subprocess").check_output(
             ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True, encoding="utf-8",
@@ -289,9 +367,10 @@ def main():
         "K_OL": K_OL, "K_DL": K_DL, "n_joint_states": K_OL * K_DL,
         "comparison": comparison,
         "coupling_claim_out_of_sample": bool(coupling_claim),
-        "note": "one year -> one fold: comparison is in-sample/descriptive (D12)",
+        "note": note,
         "qc_notes": [
-            f"joint sequences {len(joint)}; K_OL={K_OL} K_DL={K_DL} (<=36); "
+            f"joint sequences {len(joint)}; years {sorted(set(years))} (n_years {len(set(years))}); "
+            f"K_OL={K_OL} K_DL={K_DL} (<=36); "
             f"warm-start from single-chain; alpha={ALPHA} kappa={KAPPA}; "
             "coupling claim requires coupled/one-way to beat uncoupled (out of sample when folds exist)."],
     }
