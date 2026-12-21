@@ -1,6 +1,6 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-21 (PM, D38: population switched to full data; set-A deferred; Phase 4 spec written)
+Last updated: 2026-12-21 (PM, D41: Phase 4 single-chain + coupled HMM fitted on full data, final K = OL 3 / DL 4)
 
 ## Phase
 
@@ -30,11 +30,20 @@ Last updated: 2026-12-21 (PM, D38: population switched to full data; set-A defer
   `outputs/q1_baseline.md`, `outputs/q1_baseline_primary.png` (b3d), `outputs/q1_baseline_proxy.png`
   (n3d), `outputs/numbers.json["q1_baseline"]`, D20 notebook
   `notebooks/04_phase3_q1_baseline.ipynb`, `TestPhase3` (12 tests).
-- **Next: Phase 4 (step 4) / step 5 coupled model** — Q1 is the static contact baseline the coupled
-  model must beat out of sample (TASK.md step 5). Phase 4 STARTED this cycle: `PHASE4_SPEC.md`,
-  `src/05_single_hmm.py`, `src/06_chmm.py`, planted-coupling recovery (green), `TestPlantedCoupling`
-  + `TestPhase4` (85/85 tests). Next: run the full single-chain/coupled fits on the full data
-  (`state_dictionary.csv` + model comparison), then step 5.
+- **Phase 4 (step 4) coupled HMM — DONE (D39/D41).** Single-chain diagonal-Gaussian HMM per role
+  (`05`), custom numpy Baum-Welch, 20 restarts × K ∈ {3,4,5,6}; coupled model (`06`), K_OL×K_DL ≤ 36.
+  Fitted on the full data (114 sequences). **Final K = OL 3 / DL 4, forced by Conor (D41)** via
+  `--k OL=3,DL=4` (the D12 one-year fallback had picked K = 3 for both). Outputs:
+  `outputs/state_dictionary.csv` (7 rows), `outputs/state_cards.md` (state names `[CHECK]` + 3
+  skeleton-strip clips each), `numbers.json["single_hmm"]`/`["chmm"]`.
+  In-sample comparison (descriptive, one year, 12 joint states): coupled −10.4374 > one-way DL-on-OL
+  −10.4423 > one-way OL-on-DL −10.4448 > uncoupled −10.4499 (coupled +0.0125 nats/obs in-sample; no
+  out-of-sample coupling claim — one year has no held-out split). Fixed a `to_csv` `newline` bug
+  (→ `lineterminator`). Noted a small (~1e-3) EM non-monotonicity (see D39) and a missing-player-id
+  nuance in the state-sanity check (see D41). Test suite 86 green.
+- **Next: step 5 (evaluation, `07_evaluate.py`)** — outcome-prediction with forward-filtered state
+  posteriors, the static-contact baseline (Q1) vs. coupled-state features, leave-one-year-out with
+  player-disjoint assertion, hypotheses in `hypotheses.md` before testing.
 
 
 ## Standing rule — notebook paths (D33, Conor 2026-12-17 16:56 GMT)

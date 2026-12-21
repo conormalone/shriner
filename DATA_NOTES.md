@@ -424,3 +424,75 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
 - Tests: `TestAnalysisPopulation` rewritten for full data (and keeps a `test_set_a_mode_still_reachable`
   switchability check); the e2e synthetic gate asserts 02–04 see all clips (both sets) while the
   audit still sees all clips; `TestNoHardcodedCardinality` bans the same count literals.
+
+
+## D39 — Phase 4 (single-chain + coupled HMM) run on full data (2026-12-21)
+
+- Ran `src/05_single_hmm.py` (custom numpy Baum-Welch, hmmlearn unused) and `src/06_chmm.py`
+  (coupled EM) on the full data: 143 clips / 86 reps / **114 sequences** per role, one year
+  (2026-01-25). 20 restarts per K, BW ≤ 200 iters tol 1e-4, sticky Dirichlet prior
+  (α = 0.5, κ = 1.0 — spec-silent, flagged in "Open with Conor").
+- **Defect found + fixed (PM):** `DataFrame.to_csv(..., newline="")` is rejected by pandas 3.1.2
+  (`newline` is not a `to_csv` kwarg); the first 05 run crashed after all K fits, before writing
+  `state_dictionary.csv`/`numbers.json`. Fixed to `lineterminator="\n"` (keeps the D36 UTF-8 + `\n`
+  contract). One-line change in `src/05_single_hmm.py`; 06 unaffected (only `write_text`).
+- **K selection (one year → one fold, D12 fallback):** no held-out year, so K = smallest K with
+  restart ARI ≥ 0.6 and mean dwell ≥ 2 bins → **K = 3**. OL K=3 ari 0.975 / dwell 6.14; DL K=3
+  ari 0.819 / dwell 4.74 (all K ∈ {3,4,5,6} passed both constraints for both roles).
+- **Coupled model (3×3 = 9 joint states), in-sample comparison (descriptive only, D12):**
+  uncoupled −10.7627, one-way DL-on-OL −10.7548, one-way OL-on-DL −10.7571, **coupled −10.7510**.
+  Coupled beats uncoupled by +0.012 nats/obs **in-sample**; **no out-of-sample coupling claim**
+  (TASK.md requires beating uncoupled out of sample; one year has no held-out split).
+- **EM-monotonicity finding (documented, not a blocker):** the coupled EM's observed
+  log-likelihood is not strictly monotonic on real data — max decrease ≈ 7.5e-4 nats/obs in the
+  tail iterations (uncoupled −7.5e-4, coupled −2.7e-4, one-way OL-on-DL −0.6e-4; one-way DL-on-OL
+  monotone). Cause: the M-step recomputes the forward–backward a second time (with the updated
+  means) for the variance update, which breaks the strict EM monotonicity guarantee. Magnitude is
+  ~1e-3 vs. the ~0.7 first-step gain and the ~0.01–0.02 coupling gap, so the converged models and
+  the comparison are unaffected; recorded as a limitation (TASK.md "failures go to qc_notes").
+- Real-fit checks (single-chain, both roles): no NaN/Inf in μ/σ²/T; transition rows sum to
+  1 ± 1e-6 (max deviation 1.1e-16); every state ≥ 3 % of frames (23–42 %); no state > 40 % from
+  one player (max 39.3 %, DL state 1). Planted-coupling recovery test green. Full test suite
+  green (86 tests) before and after the D40 change.
+
+## D40 — Conor forces K = 4 for both roles (2026-12-21)
+
+- Conor (2026-12-21, via Main): use **K = 4** (not K = 3) for both OL and DL, overriding the D39
+  one-year auto-selection. Re-run the full fit with K = 4.
+- **Implementation:** added `--k N` to `src/05_single_hmm.py` — forces K for both roles and
+  records `params["forced_K"]` + a `k_selection_note` ("K forced to 4 via --k (overrides one-year
+  auto-selection)"). No-flag behaviour (full K ∈ {3,4,5,6} loop + D12 fallback) is unchanged.
+- **05 --k 4:** chosen_K = {OL: 4, DL: 4}. OL K=4 best_ll −5.0284, ARI 0.998, dwell 4.97
+  (n_iter 25); DL K=4 best_ll −5.1415, ARI 0.949, dwell 4.47 (n_iter 16). Both pass the
+  ARI ≥ 0.6 / dwell ≥ 2 constraints.
+- **06 (4×4 = 16 joint states), in-sample comparison (descriptive only, D12):** uncoupled
+  −10.1689, one-way OL-on-DL −10.1600, one-way DL-on-OL −10.1587, **coupled −10.1507**. Fully
+  coupled beats uncoupled by +0.018 nats/obs in-sample; the two one-way models also beat
+  uncoupled (DL-on-OL +0.010, OL-on-DL +0.009). Still **no out-of-sample coupling claim**
+  (one year, no held-out split).
+- State names for K=4 (emission means, all `[CHECK]` until Conor confirms) are in
+  `outputs/state_cards.md` with 3 skeleton-strip example clips per state. OL: long-arm reach,
+  tight/coiled set, neutral/engaged, long/violent punch. DL: high-hand active, low-hand loaded,
+  high-hand set/patient, low-hand violent counter.
+
+
+## D41 — Conor's final K choice: OL = 3, DL = 4 (2026-12-21, supersedes D40)
+
+- Conor (2026-12-21, via Main): the OL K=3 states looked good, so **keep OL at 3**; **K = 4
+  applies to DL only**. (D40's "K = 4 for both" is superseded.)
+- **Implementation:** `--k` in `src/05_single_hmm.py` now takes a per-role string — `--k N`
+  (both) or `--k OL=3,DL=4` (per role) — parsed into `params["forced_K"]` and a per-role
+  `k_selection_note`. No-flag behaviour unchanged.
+- **05 --k OL=3,DL=4:** chosen_K = {OL: 3, DL: 4}. OL K=3 best_ll −5.3070, ARI 0.975, dwell 6.14;
+  DL K=4 best_ll −5.1415, ARI 0.949, dwell 4.47. `state_dictionary.csv` = 7 rows (3 OL + 4 DL).
+- **06 (3×4 = 12 joint states), in-sample comparison (descriptive only, D12):** see
+  `numbers.json["chmm"]` — fully coupled vs. uncoupled vs. the two one-way models. Verdict in the
+  PM report.
+- **State names (all `[CHECK]`):** OL — extended punch, neutral/engaged, tight/coiled set.
+  DL — high-hand active, low-hand loaded, high-hand set/patient, low-hand violent counter.
+  (3 skeleton-strip example clips each, `outputs/state_cards.md`.)
+- **State-sanity note (nuance):** ~30 % of frames have missing `player_id` (OL 24.7 %, DL 33.7 %).
+  Treating missing `player_id` as one bucket, DL state "low-hand loaded" is 40.5 % "unknown-player"
+  frames (marginally over the 40 % one-player threshold); among **identified** players no state
+  exceeds ~10 % (DL) / ~29 % (OL). So this is a missing-data concentration in one state, not a
+  single-player overfit — flagged for Conor rather than treated as a hard failure.

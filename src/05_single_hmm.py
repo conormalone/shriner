@@ -272,10 +272,26 @@ def zscore(obs_list):
     return scaled, mean, std
 
 
+def parse_forced_k(spec):
+    """Parse --k: '4' -> {OL:4, DL:4}; 'OL=3,DL=4' -> {OL:3, DL:4}."""
+    if spec is None:
+        return None
+    if "=" in spec:
+        out = {}
+        for part in spec.split(","):
+            r, k = part.split("=")
+            out[r.strip()] = int(k)
+        return out
+    return {"OL": int(spec), "DL": int(spec)}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-stamp", action="store_true")
+    ap.add_argument("--k", type=str, default=None,
+                    help="force K: 'N' for both roles, or 'OL=3,DL=4' per role (override auto-selection)")
     args = ap.parse_args()
+    forced = parse_forced_k(args.k)
     t0 = __import__("time").time()
     log(f"start artifacts={ART} (SHRINE_ARTIFACTS={'set' if os.environ.get('SHRINE_ARTIFACTS') else 'default'})")
     for p in (ART / "features.parquet", ART / "reps.parquet", ART / "clips.parquet"):
@@ -296,7 +312,7 @@ def main():
                   "git_commit": None if args.no_stamp else git_commit,
                   "generated_at_utc": None if args.no_stamp else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
         "emission_features": ROLE_FEATURES,
-        "params": {"K_range": list(K_RANGE), "n_restarts": N_RESTARTS, "n_iter": N_ITER, "tol": TOL,
+        "params": {"K_range": list(K_RANGE), "forced_K": forced, "n_restarts": N_RESTARTS, "n_iter": N_ITER, "tol": TOL,
                    "alpha": ALPHA, "kappa": KAPPA, "min_dwell": MIN_DWELL, "ari_min": ARI_MIN},
     }
     by_role = {}
@@ -308,7 +324,9 @@ def main():
             continue
         scaled, mean, std = zscore(obs_list)
         fits_by_k = []
-        for K in K_RANGE:
+        forced_k = forced.get(role) if forced else None
+        k_range = [forced_k] if forced_k is not None else list(K_RANGE)
+        for K in k_range:
             best, fits, stability, mean_dwell = fit_single_multi(scaled, K)
             fits_by_k.append({"K": K, "n_restarts": len(fits), "best_ll": round(best["ll"], 6),
                               "ari_stability": round(stability, 6), "mean_dwell": round(mean_dwell, 6),
@@ -325,7 +343,9 @@ def main():
         chosen[role] = sel
         by_role[role] = {"scaler_mean": [round(x, 6) for x in mean], "scaler_std": [round(x, 6) for x in std],
                          "fits_by_K": fits_by_k, "chosen_K": sel,
-                         "k_selection_note": "one year -> no held-out year (D12): smallest K with ari>=0.6 and dwell>=2"}
+                         "k_selection_note": (f"K forced to {forced_k} via --k (overrides one-year auto-selection)"
+                                             if forced_k is not None else
+                                             "one year -> no held-out year (D12): smallest K with ari>=0.6 and dwell>=2")}
     block["chosen_K"] = chosen
     block["by_role"] = by_role
     # state dictionary (raw-space) for the chosen K
@@ -356,7 +376,7 @@ def main():
             rows.append(r)
     sd = pd.DataFrame(rows)
     sd_path = OUT / "state_dictionary.csv"
-    sd.to_csv(sd_path, index=False, encoding="utf-8", newline="")
+    sd.to_csv(sd_path, index=False, encoding="utf-8", lineterminator="\n")
     log(f"wrote {sd_path} ({len(sd)} rows)")
     # merge into numbers.json
     num_path = OUT / "numbers.json"

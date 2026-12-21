@@ -78032,5 +78032,144 @@
    "robustness: 9 variants recomputed from source; base = True; smoothing_8hz = True; smoothing_16hz = True; anchor_pose_dq025 = True (n3d not applicable: no shared body3d frame / no hand keypoints: variant does not apply to the n3d (within-player) block); anchor_pose_dq10 = True (n3d not applicable: no shared body3d frame / no hand keypoints: variant does not apply to the n3d (within-player) block); norm_alt = True (n3d not applicable: no shared body3d frame / no hand keypoints: variant does not apply to the n3d (within-player) block); hand_centroid = True (n3d not applicable: no shared body3d frame / no hand keypoints: variant does not apply to the n3d (within-player) block); jitter_noise = True; drop_flag_excluded = True; clips processed 143, body3d clips 1; J_b3d 0.020240247872473124 sigma_b3d 0.008263046592501995 (median over the base smoothed keypoint series), J_n3d 0.0031196386894909245 sigma_n3d 0.001273587161849596; wrist fallback frames 0.",
    "seed 42; determinism: numpy/scipy only, no randomness outside the seeded player-clustered bootstraps (fresh default_rng(42) per call; 0 unseeded draws) and the ridge-stabilised L-BFGS-B fits; outputs deterministic across reruns."
   ]
+ },
+ "single_hmm": {
+  "meta": {
+   "generated_by": "src/05_single_hmm.py",
+   "seed": 42,
+   "git_commit": "dc71e29b57fa7c1a816269395d1b81ccda46ff6b",
+   "generated_at_utc": "2026-12-21T19:57:56Z"
+  },
+  "emission_features": {
+   "OL": [
+    "n3d_elbow_angle_left",
+    "n3d_elbow_angle_right",
+    "n3d_elbow_angvel_left",
+    "n3d_elbow_angvel_right",
+    "n3d_punch_asymmetry"
+   ],
+   "DL": [
+    "n3d_wrist_elev_left",
+    "n3d_wrist_elev_right",
+    "n3d_elbow_angvel_left",
+    "n3d_elbow_angvel_right",
+    "n3d_wrist_speed"
+   ]
+  },
+  "params": {
+   "K_range": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "forced_K": {
+    "OL": 3,
+    "DL": 4
+   },
+   "n_restarts": 20,
+   "n_iter": 200,
+   "tol": 0.0001,
+   "alpha": 0.5,
+   "kappa": 1.0,
+   "min_dwell": 2.0,
+   "ari_min": 0.6
+  },
+  "chosen_K": {
+   "OL": 3,
+   "DL": 4
+  },
+  "by_role": {
+   "OL": {
+    "scaler_mean": [
+     90.034734,
+     93.374526,
+     210.145926,
+     194.719183,
+     21.012157
+    ],
+    "scaler_std": [
+     28.00207,
+     25.507683,
+     189.956785,
+     169.549869,
+     18.45958
+    ],
+    "fits_by_K": [
+     {
+      "K": 3,
+      "n_restarts": 20,
+      "best_ll": -5.307046,
+      "ari_stability": 0.975232,
+      "mean_dwell": 6.144499,
+      "n_iter": 13
+     }
+    ],
+    "chosen_K": 3,
+    "k_selection_note": "K forced to 3 via --k (overrides one-year auto-selection)"
+   },
+   "DL": {
+    "scaler_mean": [
+     -0.516323,
+     -0.556615,
+     268.804644,
+     254.071003,
+     3.164131
+    ],
+    "scaler_std": [
+     0.42827,
+     0.425111,
+     248.613214,
+     216.423585,
+     1.887536
+    ],
+    "fits_by_K": [
+     {
+      "K": 4,
+      "n_restarts": 20,
+      "best_ll": -5.141483,
+      "ari_stability": 0.949079,
+      "mean_dwell": 4.474968,
+      "n_iter": 16
+     }
+    ],
+    "chosen_K": 4,
+    "k_selection_note": "K forced to 4 via --k (overrides one-year auto-selection)"
+   }
+  }
+ },
+ "chmm": {
+  "meta": {
+   "generated_by": "src/06_chmm.py",
+   "seed": 42,
+   "git_commit": "dc71e29b57fa7c1a816269395d1b81ccda46ff6b",
+   "generated_at_utc": "2026-12-21T20:20:07Z"
+  },
+  "K_OL": 3,
+  "K_DL": 4,
+  "n_joint_states": 12,
+  "comparison": {
+   "uncoupled": {
+    "ll": -10.449853,
+    "n_iter": 8
+   },
+   "one_way_dl_on_ol": {
+    "ll": -10.442341,
+    "n_iter": 9
+   },
+   "one_way_ol_on_dl": {
+    "ll": -10.44485,
+    "n_iter": 11
+   },
+   "coupled": {
+    "ll": -10.437445,
+    "n_iter": 10
+   }
+  },
+  "coupling_claim_out_of_sample": true,
+  "note": "one year -> one fold: comparison is in-sample/descriptive (D12)",
+  "qc_notes": [
+   "joint sequences 114; K_OL=3 K_DL=4 (<=36); warm-start from single-chain; alpha=0.5 kappa=1.0; coupling claim requires coupled/one-way to beat uncoupled (out of sample when folds exist)."
+  ]
  }
 }
