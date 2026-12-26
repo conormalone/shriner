@@ -86,6 +86,7 @@ PROFILE_CI_DELTA = 1.353  # 90% profile-likelihood interval, chi2(1) 90%
 MARGINAL_GAIN_FLOOR = 0.01  # 1 percentage point per step
 N_HINGE_CANDIDATES = 40
 MIN_PLAYER_ROWS_WITHIN = 2
+CLIP_CHUNK = 64  # clips read per clean_trajectories scan in the robustness recompute
 
 HEADLINE = {
     "b3d": ["pad_adv", "inside_offset", "pad_level", "hand_width"],
@@ -2531,6 +2532,25 @@ def _split_jitter(jit_by_block):
     return out
 
 
+def _iter_clip_dfs(clean_path, cids, chunk=CLIP_CHUNK):
+    """Yield (cid, df) for each clip, reading clean_trajectories in chunks.
+
+    Replaces one filtered parquet read per clip with one read per chunk of clips,
+    bounding peak memory to `chunk` clips while preserving each clip's rows and
+    row order exactly.
+    """
+    cols = CLEAN_COLS_RECOMP + ["clip_id"]
+    for start in range(0, len(cids), chunk):
+        batch = cids[start:start + chunk]
+        df_batch = pq.read_table(clean_path, filters=[("clip_id", "in", sorted(batch))],
+                                 columns=cols).to_pandas()
+        df_batch["clip_id"] = df_batch["clip_id"].astype(str)
+        by = {cid: g for cid, g in df_batch.groupby("clip_id", sort=False)}
+        for cid in batch:
+            yield cid, by.get(cid)
+        del by, df_batch
+
+
 def _recompute_frames(variants, clip_ids, clean_path, clips, b3d_root, b3d_names,
                       cutoff_hz, with_jitter=True):
     """Recompute clip-level feature rows for the requested variants, one pass over clips."""
@@ -2540,9 +2560,7 @@ def _recompute_frames(variants, clip_ids, clean_path, clips, b3d_root, b3d_names
     variants = list(variants)
     need_jitter = bool(with_jitter and "jitter_noise" in variants)
     drop_flag, player_ids, has_b3d_map = {}, {}, {}
-    for cid in cids:
-        df = pq.read_table(clean_path, filters=[("clip_id", "==", cid)],
-                           columns=CLEAN_COLS_RECOMP).to_pandas()
+    for cid, df in _iter_clip_dfs(clean_path, cids):
         drop_flag[cid] = bool(df["drop_2d_wrist_contact"].astype(bool).any()) if len(df) else False
         ids = {}
         d3 = df[df["source"].astype(str) == "3d"] if len(df) else df
@@ -2563,10 +2581,8 @@ def _recompute_frames(variants, clip_ids, clean_path, clips, b3d_root, b3d_names
 
     # ---- pass 1: pooled delta (pose anchor) and jitter sigma (base series) ----
     deltas, rms_b3d, rms_n3d = {}, [], []
-    for cid in cids:
+    for cid, df in _iter_clip_dfs(clean_path, cids):
         meta = metas[cid]
-        df = pq.read_table(clean_path, filters=[("clip_id", "==", cid)],
-                           columns=CLEAN_COLS_RECOMP).to_pandas()
         arr3_raw, _ = f03.clip_grid(df, meta["first"], meta["n"], f03.REQUIRED_N3D_JOINTS,
                                     "3d", ["x", "y", "z"])
         a3 = f03.smooth_b3d(arr3_raw, meta["fps"], cutoff_hz, [0])
@@ -2634,10 +2650,8 @@ def _recompute_frames(variants, clip_ids, clean_path, clips, b3d_root, b3d_names
     rows_by_variant = {v: {"b3d": [], "n3d": []} for v in variants}
     jit_by_block = {"b3d": [], "n3d": []}
     all_sorted = sorted(metas)
-    for cid in cids:
+    for cid, df in _iter_clip_dfs(clean_path, cids):
         meta = metas[cid]
-        df = pq.read_table(clean_path, filters=[("clip_id", "==", cid)],
-                           columns=CLEAN_COLS_RECOMP).to_pandas()
         cr, jit = _variant_rows_for_clip(
             meta, df, has_b3d_map[cid], b3d_root, b3d_names, cutoff_hz, anchors, counters,
             sigma_b3d, sigma_n3d, all_sorted.index(cid), variants, want_jitter=need_jitter)

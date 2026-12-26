@@ -71,6 +71,7 @@ POST_CAP_S = 3.0
 BIN_MS = 100.0
 MAX_GAP = 3
 MIN_FRAMES_TO_FILTER = 16
+CLIP_CHUNK = 64  # clips read per clean_trajectories scan: bounded memory, few file opens
 D_QUANTILE = 0.05
 SEP_QUANTILE = 0.75
 CONTACT_RUN = 5
@@ -377,11 +378,16 @@ def fill_short_gaps(obs: np.ndarray, coords: dict, max_gap: int = MAX_GAP):
     n = obs.size
     interp = np.zeros(n, dtype=bool)
     idx = np.flatnonzero(obs)
-    if idx.size:
-        for k in range(idx.size - 1):
-            g = int(idx[k + 1] - idx[k] - 1)
-            if 0 < g <= max_gap:
-                interp[idx[k] + 1: idx[k + 1]] = True
+    if idx.size >= 2:
+        gaps = np.diff(idx)
+        small = (gaps >= 2) & (gaps <= max_gap + 1)
+        if small.any():
+            starts = idx[:-1][small] + 1
+            ends = idx[1:][small]
+            add = np.zeros(n + 1, dtype=np.int64)
+            np.add.at(add, starts, 1)
+            np.add.at(add, ends, -1)
+            interp = np.cumsum(add)[:-1].astype(bool)
     if interp.any():
         pos = np.flatnonzero(interp)
         for arr in coords.values():
@@ -1298,17 +1304,28 @@ def main():
     id_points = 0
     id_clips = 0
     id_closer = 0
-    for i, c in clips.iterrows():
-        cid = str(c["clip_id"])
-        if cid not in clip_ids_a:  # defensive: clips is the analysis population
-            continue
-        has_b3d = bool(b3d_root is not None and (b3d_root / f"{cid}.npz").is_file())
-        df = pq.read_table(ART / "clean_trajectories.parquet",
-                           filters=[("clip_id", "==", cid)],
-                           columns=CLEAN_COLS_NEEDED).to_pandas()
-        rec = process_clip(c, df, cutoff_hz, b3d_root, b3d_names, has_b3d, skip_counter)
-        del df
-        data[cid] = rec
+    # Read clean_trajectories in chunks (grouped by clip_id) instead of one filtered read
+    # per clip: bounds memory to CLIP_CHUNK clips and cuts the number of file opens ~CLIP_CHUNK-fold.
+    n_clips = len(clips)
+    for start in range(0, n_clips, CLIP_CHUNK):
+        sub = clips.iloc[start:start + CLIP_CHUNK]
+        batch_ids = sub["clip_id"].astype(str).tolist()
+        clean_batch = pq.read_table(
+            ART / "clean_trajectories.parquet",
+            filters=[("clip_id", "in", sorted(batch_ids))],
+            columns=CLEAN_COLS_NEEDED + ["clip_id"]).to_pandas()
+        clean_batch["clip_id"] = clean_batch["clip_id"].astype(str)
+        by_clip = {cid: g for cid, g in clean_batch.groupby("clip_id", sort=False)}
+        for i, c in sub.iterrows():
+            cid = str(c["clip_id"])
+            if cid not in clip_ids_a:  # defensive: clips is the analysis population
+                continue
+            has_b3d = bool(b3d_root is not None and (b3d_root / f"{cid}.npz").is_file())
+            df = by_clip.get(cid)
+            if df is None:
+                raise RuntimeError(f"clip {cid} has no clean_trajectories rows")
+            rec = process_clip(c, df, cutoff_hz, b3d_root, b3d_names, has_b3d, skip_counter)
+            data[cid] = rec
         n_body3d += int(has_b3d)
         if has_b3d and rec["identity"] is not None:
             id_direct.append(rec["identity"]["median_direct"])
@@ -1320,7 +1337,6 @@ def main():
         if i % 25 == 0 or i == len(clips) - 1:
             log(f"[03] processed clip {i + 1}/{len(clips)} ({cid}) elapsed {time.time() - t0:.1f}s "
                 f"rss {rss_str()} MB")
-        gc.collect()
 
     # ---------------- d and pose-based contact detector ----------------
     pooled_delta = [data[cid]["delta"][np.isfinite(data[cid]["delta"])]

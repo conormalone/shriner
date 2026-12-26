@@ -208,24 +208,30 @@ def fill_short_gaps(obs: np.ndarray, coords: dict, max_gap: int = MAX_GAP):
     stats = {"le3": 0, "gt3": 0, "max": 0}
     idx = np.flatnonzero(obs)
     if idx.size:
-        if idx[0] > 0:
-            g = int(idx[0])
-            stats["max"] = max(stats["max"], g)
-            stats["le3" if g <= max_gap else "gt3"] += 1
-        if idx[-1] < n - 1:
-            g = int(n - 1 - idx[-1])
-            stats["max"] = max(stats["max"], g)
-            stats["le3" if g <= max_gap else "gt3"] += 1
-        for k in range(idx.size - 1):
-            g = int(idx[k + 1] - idx[k] - 1)
-            if g <= 0:
-                continue
-            stats["max"] = max(stats["max"], g)
-            if g <= max_gap:
-                stats["le3"] += 1
-                interp[idx[k] + 1: idx[k + 1]] = True
-            else:
-                stats["gt3"] += 1
+        lead = int(idx[0])
+        if lead > 0:
+            stats["max"] = lead
+            stats["le3" if lead <= max_gap else "gt3"] += 1
+        trail = int(n - 1 - idx[-1])
+        if trail > 0:
+            stats["max"] = max(stats["max"], trail)
+            stats["le3" if trail <= max_gap else "gt3"] += 1
+        if idx.size >= 2:
+            gaps = np.diff(idx)
+            g = gaps - 1
+            pos = g >= 1
+            if pos.any():
+                stats["max"] = max(stats["max"], int(g[pos].max()))
+                small = pos & (g <= max_gap)
+                stats["le3"] += int(small.sum())
+                stats["gt3"] += int((pos & (g > max_gap)).sum())
+                if small.any():
+                    starts = idx[:-1][small] + 1
+                    ends = idx[1:][small]
+                    add = np.zeros(n + 1, dtype=np.int64)
+                    np.add.at(add, starts, 1)
+                    np.add.at(add, ends, -1)
+                    interp = np.cumsum(add)[:-1].astype(bool)
     if interp.any():
         pos = np.flatnonzero(interp)
         for arr in coords.values():
@@ -267,6 +273,27 @@ def canonical_rows(src: str, clip_ids=None) -> int:
 def read_clip_df(src: str, clip_id: str) -> pd.DataFrame:
     name = "pose2d.parquet" if src == "2d" else "pose3d.parquet"
     return pq.read_table(ART / name, filters=[("clip_id", "==", clip_id)]).to_pandas()
+
+
+CLIP_CHUNK = 64  # clips read per parquet scan: bounded memory, far fewer file opens
+
+
+def read_clips_df(src: str, clip_ids) -> pd.DataFrame:
+    """Read the canonical pose rows of a batch of clips in one parquet read.
+
+    Reading CLIP_CLIP clips at a time (with only the columns build_grids needs, plus
+    clip_id for grouping) replaces one filtered read_clip_df call per clip and bounds
+    peak memory to a small number of clips regardless of the total dataset size.
+    Row order within each clip is the canonical order.
+    """
+    name = "pose2d.parquet" if src == "2d" else "pose3d.parquet"
+    cols = ["clip_id", "player", "frame_idx", "keypoint", "x", "y", "conf", "t_ms",
+            "role", "player_id"]
+    cols = cols + (["flag"] if src == "2d" else ["z"])
+    ids = sorted(str(c) for c in clip_ids)
+    df = pq.read_table(ART / name, filters=[("clip_id", "in", ids)], columns=cols).to_pandas()
+    df["clip_id"] = df["clip_id"].astype(str)
+    return df
 
 
 def conf_cutoff(src: str, clip_ids=None) -> dict:
@@ -399,11 +426,8 @@ def new_accumulator(tested=None):
     }
 
 
-def pass_a_clip(src, c, clip_kp, kp_index, cutoff_conf, acc):
-    cid = str(c["clip_id"])
-    df = read_clip_df(src, cid)
+def pass_a_clip(src, c, clip_kp, kp_index, cutoff_conf, acc, df):
     g = build_grids(src, df, c, clip_kp, kp_index)
-    del df
     n_p, n, n_k = g["X"].shape
     first = g["first"]
     fps = float(c["fps"])
@@ -635,11 +659,9 @@ def dict_const(value, n):
 # --------------------------------------------------------------------------------------
 # Pass B: smooth at chosen cutoff and write clean_trajectories.parquet
 # --------------------------------------------------------------------------------------
-def pass_b_clip(src, c, clip_kp, kp_index, cutoff_conf, chosen, dropped_reps, writer, skip_counter):
+def pass_b_clip(src, c, clip_kp, kp_index, cutoff_conf, chosen, dropped_reps, writer, skip_counter, df):
     cid = str(c["clip_id"])
-    df = read_clip_df(src, cid)
     g = build_grids(src, df, c, clip_kp, kp_index)
-    del df
     n_p, n, n_k = g["X"].shape
     fps = float(c["fps"])
     rep_id = str(c["rep_id"])
@@ -767,9 +789,21 @@ def main():
 
     # ---------------- Pass A: counts, interpolation, bone length, drops, cutoff table ----------------
     acc = {"2d": new_accumulator(tested), "3d": new_accumulator(tested)}
+    n_clips = len(clips)
     for src in ("2d", "3d"):
-        for _, c in clips.iterrows():
-            pass_a_clip(src, c, clip_kp[src], kp_index[src], cutoffs[src], acc[src])
+        for start in range(0, n_clips, CLIP_CHUNK):
+            sub = clips.iloc[start:start + CLIP_CHUNK]
+            batch_ids = sub["clip_id"].astype(str).tolist()
+            by_clip = {cid: g for cid, g in
+                       read_clips_df(src, batch_ids).groupby("clip_id", sort=False)}
+            for _, c in sub.iterrows():
+                cid = str(c["clip_id"])
+                df = by_clip.get(cid)
+                if df is None:
+                    raise SystemExit(
+                        f"clip {cid} has no {src} rows in the canonical pose table")
+                pass_a_clip(src, c, clip_kp[src], kp_index[src], cutoffs[src], acc[src], df)
+            del by_clip
         log(f"[02] pass A {src} done (elapsed {time.time() - t0:.1f}s, rss {rss_str()} MB)")
         gc.collect()
 
@@ -877,13 +911,24 @@ def main():
             rows_out = 0
             x_fin = 0
             rows_in = 0
-            for _, c in clips.iterrows():
-                nrows, nxf, ncin = pass_b_clip(
-                    src, c, clip_kp[src], kp_index[src], cutoffs[src], chosen,
-                    set(dropped_reps), writer, skip_counter[src])
-                rows_out += nrows
-                x_fin += nxf
-                rows_in += ncin
+            for start in range(0, n_clips, CLIP_CHUNK):
+                sub = clips.iloc[start:start + CLIP_CHUNK]
+                batch_ids = sub["clip_id"].astype(str).tolist()
+                by_clip = {cid: g for cid, g in
+                           read_clips_df(src, batch_ids).groupby("clip_id", sort=False)}
+                for _, c in sub.iterrows():
+                    cid = str(c["clip_id"])
+                    df = by_clip.get(cid)
+                    if df is None:
+                        raise SystemExit(
+                            f"clip {cid} has no {src} rows in the canonical pose table")
+                    nrows, nxf, ncin = pass_b_clip(
+                        src, c, clip_kp[src], kp_index[src], cutoffs[src], chosen,
+                        set(dropped_reps), writer, skip_counter[src], df)
+                    rows_out += nrows
+                    x_fin += nxf
+                    rows_in += ncin
+                del by_clip
             coverage[src] = {
                 "n_rows_input": int(canonical_rows(src, clip_ids_a)),
                 "n_rows_output": int(rows_out),
