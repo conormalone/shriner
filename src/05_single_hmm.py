@@ -119,6 +119,88 @@ def forward_backward(log_start, log_trans, log_emiss):
     return loglike, gamma, xi
 
 
+# ----------------------------------------------------------------------------------
+# Batched (vectorized) EM primitives.  Numerically equivalent to the per-sequence
+# implementations above (same scaling, same logsumexp, same two-pass M-step), but they
+# run the forward-backward recursion over ALL sequences at once, removing the
+# per-sequence / per-timestep Python-loop overhead that dominates the slow path.
+# ----------------------------------------------------------------------------------
+
+def _pad_sequences(obs_list):
+    """Pad a list of (T,D) arrays to (N, T_max, D) with NaN.
+
+    Returns (obs_pad, mask, lengths); mask[i, t] == 1.0 iff t < length[i].
+    """
+    n = len(obs_list)
+    t_max = max(len(o) for o in obs_list)
+    d = obs_list[0].shape[1]
+    obs_pad = np.full((n, t_max, d), np.nan, dtype=np.float64)
+    lengths = np.zeros(n, dtype=np.int64)
+    for i, o in enumerate(obs_list):
+        obs_pad[i, : len(o)] = o
+        lengths[i] = len(o)
+    mask = (np.arange(t_max)[None, :] < lengths[:, None]).astype(np.float64)
+    return obs_pad, mask, lengths
+
+
+def _emit_batch(obs_pad, mu, var):
+    """Batched diagonal-Gaussian log density (N, T_max, K); NaN dims marginalized.
+
+    Matches log_normal_diag exactly, evaluated for every sequence/state at once; padded
+    positions (all-NaN rows) contribute 0.
+    """
+    var = np.maximum(var, 1e-8)
+    z = obs_pad[:, :, None, :] - mu[None, None, :, :]
+    lp = -0.5 * (np.log(2.0 * np.pi * var)[None, None, :, :] + z * z / var[None, None, :, :])
+    lp = np.where(~np.isnan(obs_pad)[:, :, None, :], lp, 0.0)
+    return lp.sum(axis=-1)
+
+
+def _forward_backward_batch(log_start, log_trans, le, mask, need_xi=True):
+    """Batched scaled forward-backward (seq x time x state).
+
+    le: (N, T_max, S) log emissions (padded entries are 0).  mask: (N, T_max) float.
+    Returns (total_ll, gamma (N,T_max,S), C (S,S), C0 (S)).  When need_xi is False the
+    transition-count pass (xi) is skipped (the variance M-step only needs gamma).
+    """
+    n, t_max, s = le.shape
+    alpha = np.empty((n, t_max, s), dtype=np.float64)
+    scale = np.zeros((n, t_max), dtype=np.float64)
+    a = log_start[None, :] + le[:, 0, :]
+    m = a.max(axis=1, keepdims=True)
+    a = a - m
+    scale[:, 0] = (m[:, 0] + np.log(np.exp(a).sum(axis=1) + EPS)) * mask[:, 0]
+    alpha[:, 0] = a * mask[:, 0, None]
+    for t in range(1, t_max):
+        a = logsumexp(alpha[:, t - 1, :, None] + log_trans[None, :, :], axis=1) + le[:, t, :]
+        m = a.max(axis=1, keepdims=True)
+        a = a - m
+        scale[:, t] = (m[:, 0] + np.log(np.exp(a).sum(axis=1) + EPS)) * mask[:, t]
+        alpha[:, t] = a * mask[:, t, None]
+    total_ll = float(scale.sum())
+    log_beta = np.zeros((n, t_max, s), dtype=np.float64)
+    for t in range(t_max - 2, -1, -1):
+        b = logsumexp(log_trans[None, :, :] + (le[:, t + 1, :] + log_beta[:, t + 1, :])[:, None, :], axis=2)
+        log_beta[:, t] = b * mask[:, t, None]
+    g = alpha + log_beta
+    gm = g.max(axis=2, keepdims=True)
+    g = np.exp(g - gm)
+    g = g / (g.sum(axis=2, keepdims=True) + EPS)
+    gamma = g * mask[:, :, None]
+    c0 = gamma[:, 0, :].sum(axis=0)
+    c = np.zeros((s, s), dtype=np.float64)
+    if need_xi:
+        trans_mask = mask[:, :-1] * mask[:, 1:]
+        for t in range(t_max - 1):
+            x = alpha[:, t, :, None] + log_trans[None, :, :] + (le[:, t + 1, :] + log_beta[:, t + 1, :])[:, None, :]
+            xm = x.max(axis=(1, 2), keepdims=True)
+            x = np.exp(x - xm)
+            x = x / (x.sum(axis=(1, 2), keepdims=True) + EPS)
+            x = x * trans_mask[:, t, None, None]
+            c += x.sum(axis=0)
+    return total_ll, gamma, c, c0
+
+
 def log_likelihood(log_start, log_trans, log_emiss):
     """Scaled forward pass only; returns the sequence log-likelihood (sum of scale factors)."""
     T, S = log_emiss.shape
@@ -151,7 +233,12 @@ def viterbi(log_start, log_trans, log_emiss):
 
 
 def fit_single(obs_list, K, alpha=ALPHA, kappa=KAPPA, n_iter=N_ITER, tol=TOL, rng=None):
-    """One Baum-Welch fit (single restart). obs_list: list of (T,D) arrays, NaN allowed."""
+    """One Baum-Welch fit (single restart), vectorized across all sequences.
+
+    Numerically equivalent to the previous per-sequence EM: identical scaling, identical
+    two-pass M-step (variance recomputed with updated means), identical sticky Dirichlet
+    transition update.  Only the loop structure is batched.
+    """
     rng = rng or np.random.default_rng(SEED)
     D = obs_list[0].shape[1]
     allf = np.vstack(obs_list)
@@ -164,55 +251,86 @@ def fit_single(obs_list, K, alpha=ALPHA, kappa=KAPPA, n_iter=N_ITER, tol=TOL, rn
     var = np.full((K, D), 1.0)
     T = np.full((K, K), 1.0 / K)
     start = np.full(K, 1.0 / K)
+
+    obs_pad, mask, lengths = _pad_sequences(obs_list)
+    total_len = max(int(lengths.sum()), 1)
+    obs_clean = np.nan_to_num(obs_pad, nan=0.0)
+    fin = ~np.isnan(obs_pad)
+
     prev = None
     for it in range(n_iter):
-        total_ll = 0.0
-        C = np.zeros((K, K)); C0 = np.zeros(K)
-        gsum = np.zeros((K, D)); g2 = np.zeros((K, D)); gcnt = np.zeros(K)
-        for o in obs_list:
-            le = np.empty((len(o), K))
-            for k in range(K):
-                le[:, k] = log_normal_diag(o, mu[k], var[k])
-            ll, gamma, xi = forward_backward(np.log(start + EPS), np.log(T + EPS), le)
-            total_ll += ll
-            C += xi.sum(axis=0); C0 += gamma[0]; gcnt += gamma.sum(axis=0)
-            fin = ~np.isnan(o)
-            for k in range(K):
-                w = gamma[:, k][:, None]
-                gsum[k] += np.where(fin, w * np.nan_to_num(o, nan=0.0), 0.0).sum(axis=0)
+        log_start = np.log(start + EPS)
+        log_trans = np.log(T + EPS)
+        le = _emit_batch(obs_pad, mu, var)
+        total_ll, gamma, C, C0 = _forward_backward_batch(log_start, log_trans, le, mask, need_xi=True)
+        gcnt = gamma.sum(axis=(0, 1))
+        gsum = np.einsum('ntk,ntd->kd', gamma, obs_clean)
         for k in range(K):
             if gcnt[k] > 1e-9:
                 mu[k] = gsum[k] / gcnt[k]
-        for o in obs_list:
-            le = np.empty((len(o), K))
-            for k in range(K):
-                le[:, k] = log_normal_diag(o, mu[k], var[k])
-            ll, gamma, xi = forward_backward(np.log(start + EPS), np.log(T + EPS), le)
-            fin = ~np.isnan(o)
-            for k in range(K):
-                w = gamma[:, k][:, None]
-                diff = np.nan_to_num(o, nan=0.0) - mu[k]
-                g2[k] += np.where(fin, w * diff * diff, 0.0).sum(axis=0)
-        for k in range(K):
-            var[k] = np.maximum(g2[k] / max(gcnt[k], 1e-9), VAR_FLOOR)
-        for k in range(K):
-            row = C[k] + alpha + kappa * np.eye(K)[k]
-            T[k] = row / row.sum()
+        # variance pass: gamma-only forward-backward under the updated means
+        le2 = _emit_batch(obs_pad, mu, var)
+        _, gamma2, _, _ = _forward_backward_batch(log_start, log_trans, le2, mask, need_xi=False)
+        diff = obs_clean[:, :, None, :] - mu[None, None, :, :]
+        g2 = np.einsum('ntk,ntkd->kd', gamma2, np.where(fin[:, :, None, :], diff * diff, 0.0))
+        var = np.maximum(g2 / np.maximum(gcnt, 1e-9)[:, None], VAR_FLOOR)
+        T = C + alpha + kappa * np.eye(K)
+        T = T / T.sum(axis=1, keepdims=True)
         start = (C0 + alpha) / (C0 + alpha).sum()
-        cur = total_ll / max(sum(len(o) for o in obs_list), 1)
+        cur = total_ll / total_len
         if prev is not None and abs(cur - prev) < tol:
             break
         prev = cur
     return {"mu": mu, "var": var, "T": T, "start": start, "ll": prev, "n_iter": it + 1}
 
 
+def _n_workers():
+    """Number of parallel workers: all cores minus one (TASK.md line 21)."""
+    try:
+        import os
+        return max(1, (os.cpu_count() or 1) - 1)
+    except Exception:  # pragma: no cover
+        return 1
+
+
+_mp_obs = None
+_mp_K = None
+_mp_n_iter = None
+
+
+def _mp_fit_restart(r):
+    """One restart, run in a forked worker (reads module-level state)."""
+    rng = np.random.default_rng(SEED + 1000 * r + 17 * _mp_K)
+    return fit_single(_mp_obs, _mp_K, n_iter=_mp_n_iter, rng=rng)
+
+
+def _run_restarts(obs_list, K, n_restarts, n_iter):
+    """Run n_restarts independent fits with deterministic per-restart seeds.
+
+    Parallelised only for the real >=20-restart case on non-trivial data: forking a pool is
+    not worth the COW memory cost when the data (or restart count) is small, and the fork
+    can push a memory-heavy test process over its budget.
+    """
+    global _mp_obs, _mp_K, _mp_n_iter
+    total_rows = sum(len(o) for o in obs_list)
+    use_parallel = n_restarts >= 20 and total_rows >= 2000 and _n_workers() > 1
+    if not use_parallel:
+        return [fit_single(obs_list, K, n_iter=n_iter, rng=np.random.default_rng(SEED + 1000 * r + 17 * K))
+                for r in range(n_restarts)]
+    try:
+        import multiprocessing as mp
+        _mp_obs, _mp_K, _mp_n_iter = obs_list, K, n_iter
+        ctx = mp.get_context("fork")
+        with ctx.Pool(_n_workers()) as pool:
+            return pool.map(_mp_fit_restart, range(n_restarts))
+    except Exception:
+        return [fit_single(obs_list, K, n_iter=n_iter, rng=np.random.default_rng(SEED + 1000 * r + 17 * K))
+                for r in range(n_restarts)]
+
+
 def fit_single_multi(obs_list, K, n_restarts=N_RESTARTS, n_iter=N_ITER):
-    """Restarts; returns (best_model, fits, stability, mean_dwell)."""
-    fits = []
-    for r in range(n_restarts):
-        rng = np.random.default_rng(SEED + 1000 * r + 17 * K)
-        m = fit_single(obs_list, K, n_iter=n_iter, rng=rng)
-        fits.append(m)
+    """Restarts (parallel); returns (best_model, fits, stability, mean_dwell)."""
+    fits = _run_restarts(obs_list, K, n_restarts, n_iter)
     fits.sort(key=lambda m: m["ll"], reverse=True)
     best = fits[0]
     # stability: pairwise ARI of the top-3 restarts' Viterbi decodings

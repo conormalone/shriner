@@ -4050,5 +4050,224 @@ class TestPhase4MultiYear(unittest.TestCase):
             self.assertNotIn("held_out_ll", comparison[c])
 
 
+
+class TestHmmVectorization(unittest.TestCase):
+    """Regression: the vectorized EM primitives match the naive per-sequence reference.
+
+    The retained per-sequence functions (forward_backward / log_normal_diag) are the naive
+    reference; the batched primitives and the vectorized EM must reproduce them within 1e-8.
+    """
+
+    @staticmethod
+    def _ref_fit_single(m, obs_list, K, n_iter, rng):
+        D = obs_list[0].shape[1]
+        allf = np.vstack(obs_list)
+        n_fin = np.isfinite(allf).sum(axis=1)
+        pickable = np.where(n_fin == D)[0]
+        if len(pickable) < K:
+            pickable = np.arange(len(allf))
+        idx = rng.choice(pickable, size=K, replace=False)
+        mu = allf[idx].astype(np.float64).copy()
+        var = np.full((K, D), 1.0)
+        T = np.full((K, K), 1.0 / K)
+        start = np.full(K, 1.0 / K)
+        prev = None
+        for it in range(n_iter):
+            total_ll = 0.0
+            C = np.zeros((K, K)); C0 = np.zeros(K)
+            gsum = np.zeros((K, D)); g2 = np.zeros((K, D)); gcnt = np.zeros(K)
+            for o in obs_list:
+                le = np.empty((len(o), K))
+                for k in range(K):
+                    le[:, k] = m.log_normal_diag(o, mu[k], var[k])
+                ll, gamma, xi = m.forward_backward(np.log(start + m.EPS), np.log(T + m.EPS), le)
+                total_ll += ll
+                C += xi.sum(axis=0); C0 += gamma[0]; gcnt += gamma.sum(axis=0)
+                fin = ~np.isnan(o)
+                for k in range(K):
+                    w = gamma[:, k][:, None]
+                    gsum[k] += np.where(fin, w * np.nan_to_num(o, nan=0.0), 0.0).sum(axis=0)
+            for k in range(K):
+                if gcnt[k] > 1e-9:
+                    mu[k] = gsum[k] / gcnt[k]
+            for o in obs_list:
+                le = np.empty((len(o), K))
+                for k in range(K):
+                    le[:, k] = m.log_normal_diag(o, mu[k], var[k])
+                ll, gamma, xi = m.forward_backward(np.log(start + m.EPS), np.log(T + m.EPS), le)
+                fin = ~np.isnan(o)
+                for k in range(K):
+                    w = gamma[:, k][:, None]
+                    diff = np.nan_to_num(o, nan=0.0) - mu[k]
+                    g2[k] += np.where(fin, w * diff * diff, 0.0).sum(axis=0)
+            for k in range(K):
+                var[k] = np.maximum(g2[k] / max(gcnt[k], 1e-9), m.VAR_FLOOR)
+            for k in range(K):
+                row = C[k] + m.ALPHA + m.KAPPA * np.eye(K)[k]
+                T[k] = row / row.sum()
+            start = (C0 + m.ALPHA) / (C0 + m.ALPHA).sum()
+            cur = total_ll / max(sum(len(o) for o in obs_list), 1)
+            if prev is not None and abs(cur - prev) < m.TOL:
+                break
+            prev = cur
+        return {"mu": mu, "var": var, "T": T, "start": start, "ll": prev, "n_iter": it + 1}
+
+    def test_forward_backward_batch_matches_reference(self):
+        m = _load_f05()
+        rng = np.random.default_rng(0)
+        for K, D in ((3, 2), (5, 4)):
+            obs = [rng.normal(size=(int(rng.integers(8, 25)), D)) for _ in range(8)]
+            obs[0][2, 0] = np.nan
+            mu = rng.normal(size=(K, D)); var = np.abs(rng.normal(size=(K, D))) + 0.5
+            T = np.abs(rng.normal(size=(K, K))); T = T / T.sum(axis=1, keepdims=True)
+            start = np.abs(rng.normal(size=K)); start = start / start.sum()
+            ls = np.log(start + m.EPS); lt = np.log(T + m.EPS)
+            obs_pad, mask, _ = m._pad_sequences(obs)
+            le = m._emit_batch(obs_pad, mu, var)
+            ll_b, gamma_b, C_b, C0_b = m._forward_backward_batch(ls, lt, le, mask, need_xi=True)
+            ll_r = 0.0; C_r = np.zeros((K, K)); C0_r = np.zeros(K)
+            for o in obs:
+                leo = np.empty((len(o), K))
+                for k in range(K):
+                    leo[:, k] = m.log_normal_diag(o, mu[k], var[k])
+                l, g, xi = m.forward_backward(ls, lt, leo)
+                ll_r += l; C_r += xi.sum(axis=0); C0_r += g[0]
+            self.assertLess(abs(ll_b - ll_r), 1e-8)
+            self.assertLess(np.abs(C_b - C_r).max(), 1e-8)
+            self.assertLess(np.abs(C0_b - C0_r).max(), 1e-8)
+            leo = np.empty((len(obs[0]), K))
+            for k in range(K):
+                leo[:, k] = m.log_normal_diag(obs[0], mu[k], var[k])
+            _, g, _ = m.forward_backward(ls, lt, leo)
+            self.assertLess(np.abs(gamma_b[0, :len(obs[0])] - g).max(), 1e-8)
+
+    def test_fit_single_matches_reference(self):
+        m = _load_f05()
+        rng = np.random.default_rng(5)
+        for K in (3, 5):
+            obs = [rng.normal(size=(int(rng.integers(10, 30)), 4)) for _ in range(18)]
+            obs[2][1, 1] = np.nan
+            got = m.fit_single(obs, K, n_iter=50, rng=np.random.default_rng(7))
+            want = self._ref_fit_single(m, obs, K, 50, np.random.default_rng(7))
+            self.assertEqual(got["n_iter"], want["n_iter"])
+            for key in ("mu", "var", "T", "start"):
+                self.assertLess(np.abs(got[key] - want[key]).max(), 1e-8, key)
+            self.assertLess(abs(got["ll"] - want["ll"]), 1e-8)
+
+    @staticmethod
+    def _ref_fit_coupled(m6, seqs, K_OL, K_DL, coupling, n_iter, rng):
+        f05 = m6.f05
+        D_OL = seqs[0][0].shape[1]; D_DL = seqs[0][1].shape[1]
+        S = K_OL * K_DL
+        allol = np.vstack([o for o, _ in seqs])
+        idx = rng.choice(len(allol), K_OL, replace=False)
+        mu_OL = allol[idx].copy(); var_OL = np.ones((K_OL, D_OL))
+        alldl = np.vstack([d for _, d in seqs])
+        idx = rng.choice(len(alldl), K_DL, replace=False)
+        mu_DL = alldl[idx].copy(); var_DL = np.ones((K_DL, D_DL))
+        T_OL = np.full((K_OL, K_DL, K_OL), 1.0 / K_OL)
+        T_DL = np.full((K_DL, K_OL, K_DL), 1.0 / K_DL)
+        start = np.full(S, 1.0 / S)
+        A, KAP, EPS = m6.ALPHA, m6.KAPPA, m6.EPS
+        prev = None
+        for it in range(n_iter):
+            lt = m6._log_trans(T_OL, T_DL, K_OL, K_DL)
+            total_ll = 0.0
+            C = np.zeros((S, S)); C0 = np.zeros(S)
+            g_ol = np.zeros((K_OL, D_OL)); c_ol = np.zeros(K_OL)
+            g_dl = np.zeros((K_DL, D_DL)); c_dl = np.zeros(K_DL)
+            for ol, dl in seqs:
+                le = np.empty((len(ol), S))
+                for z in range(K_OL):
+                    for w in range(K_DL):
+                        le[:, z * K_DL + w] = f05.log_normal_diag(ol, mu_OL[z], var_OL[z]) + f05.log_normal_diag(dl, mu_DL[w], var_DL[w])
+                ll, gamma, xi = f05.forward_backward(np.log(start + EPS), lt, le)
+                total_ll += ll
+                C += xi.sum(axis=0); C0 += gamma[0]
+                fin_ol = ~np.isnan(ol); fin_dl = ~np.isnan(dl)
+                for z in range(K_OL):
+                    gz = gamma[:, z * K_DL:(z + 1) * K_DL].sum(axis=1)
+                    c_ol[z] += gz.sum()
+                    g_ol[z] += np.where(fin_ol, gz[:, None] * np.nan_to_num(ol, nan=0.0), 0.0).sum(axis=0)
+                for w in range(K_DL):
+                    gw = gamma[:, w::K_DL].sum(axis=1)
+                    c_dl[w] += gw.sum()
+                    g_dl[w] += np.where(fin_dl, gw[:, None] * np.nan_to_num(dl, nan=0.0), 0.0).sum(axis=0)
+            C4 = C.reshape(K_OL, K_DL, K_OL, K_DL)
+            if coupling in ("coupled", "one_way_ol_on_dl"):
+                C_OL = C4.sum(axis=3)
+            else:
+                C_OL = C4.sum(axis=(1, 3))
+            if coupling in ("coupled", "one_way_dl_on_ol"):
+                C_DL = C4.sum(axis=2).transpose(1, 0, 2)
+            else:
+                C_DL = C4.sum(axis=(0, 2))
+            if coupling in ("coupled", "one_way_ol_on_dl"):
+                for z in range(K_OL):
+                    for w in range(K_DL):
+                        row = C_OL[z, w] + A + KAP * np.eye(K_OL)[z]
+                        T_OL[z, w] = row / row.sum()
+            else:
+                for z in range(K_OL):
+                    row = C_OL[z] + A + KAP * np.eye(K_OL)[z]
+                    T_OL[z, :, :] = (row / row.sum())[None, :]
+            if coupling in ("coupled", "one_way_dl_on_ol"):
+                for w in range(K_DL):
+                    for z in range(K_OL):
+                        row = C_DL[w, z] + A + KAP * np.eye(K_DL)[w]
+                        T_DL[w, z] = row / row.sum()
+            else:
+                for w in range(K_DL):
+                    row = C_DL[w] + A + KAP * np.eye(K_DL)[w]
+                    T_DL[w, :, :] = (row / row.sum())[None, :]
+            for z in range(K_OL):
+                mu_OL[z] = g_ol[z] / max(c_ol[z], 1e-9)
+            for w in range(K_DL):
+                mu_DL[w] = g_dl[w] / max(c_dl[w], 1e-9)
+            g2_ol = np.zeros((K_OL, D_OL)); g2_dl = np.zeros((K_DL, D_DL))
+            for ol, dl in seqs:
+                le = np.empty((len(ol), S))
+                for z in range(K_OL):
+                    for w in range(K_DL):
+                        le[:, z * K_DL + w] = f05.log_normal_diag(ol, mu_OL[z], var_OL[z]) + f05.log_normal_diag(dl, mu_DL[w], var_DL[w])
+                ll, gamma, xi = f05.forward_backward(np.log(start + EPS), lt, le)
+                fin_ol = ~np.isnan(ol); fin_dl = ~np.isnan(dl)
+                for z in range(K_OL):
+                    gz = gamma[:, z * K_DL:(z + 1) * K_DL].sum(axis=1)
+                    d = np.nan_to_num(ol, nan=0.0) - mu_OL[z]
+                    g2_ol[z] += np.where(fin_ol, gz[:, None] * d * d, 0.0).sum(axis=0)
+                for w in range(K_DL):
+                    gw = gamma[:, w::K_DL].sum(axis=1)
+                    d = np.nan_to_num(dl, nan=0.0) - mu_DL[w]
+                    g2_dl[w] += np.where(fin_dl, gw[:, None] * d * d, 0.0).sum(axis=0)
+            for z in range(K_OL):
+                var_OL[z] = np.maximum(g2_ol[z] / max(c_ol[z], 1e-9), 1e-6)
+            for w in range(K_DL):
+                var_DL[w] = np.maximum(g2_dl[w] / max(c_dl[w], 1e-9), 1e-6)
+            start = (C0 + A) / (C0 + A).sum()
+            cur = total_ll / max(sum(len(o) for o, _ in seqs), 1)
+            if prev is not None and abs(cur - prev) < m6.TOL:
+                break
+            prev = cur
+        return {"mu_OL": mu_OL, "var_OL": var_OL, "mu_DL": mu_DL, "var_DL": var_DL,
+                "T_OL": T_OL, "T_DL": T_DL, "start": start, "ll": prev, "n_iter": it + 1}
+
+    def test_fit_coupled_matches_reference(self):
+        m6 = _load_f06()
+        rng = np.random.default_rng(11)
+        for coupling in ("coupled", "uncoupled", "one_way_ol_on_dl", "one_way_dl_on_ol"):
+            seqs = []
+            for _ in range(12):
+                n = int(rng.integers(10, 22))
+                ol = rng.normal(size=(n, 3)); dl = rng.normal(size=(n, 3))
+                if rng.random() < 0.1:
+                    ol[1, 0] = np.nan
+                seqs.append((ol, dl))
+            got = m6.fit_coupled(seqs, 3, 2, coupling=coupling, n_iter=30, rng=np.random.default_rng(3))
+            want = self._ref_fit_coupled(m6, seqs, 3, 2, coupling, 30, np.random.default_rng(3))
+            for key in ("mu_OL", "var_OL", "mu_DL", "var_DL", "T_OL", "T_DL", "start"):
+                self.assertLess(np.abs(got[key] - want[key]).max(), 1e-8, key)
+            self.assertLess(abs(got["ll"] - want["ll"]), 1e-8)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

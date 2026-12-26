@@ -1,6 +1,6 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-21 (PM, D42: Phase 4 notebooks 05/06 + multi-year leave-one-year-out path verified)
+Last updated: 2026-12-26 (PM, D43: Phase 4 EM vectorized + restart-parallelized, no methodology change)
 
 ## Phase
 

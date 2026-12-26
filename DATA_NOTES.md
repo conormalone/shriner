@@ -520,3 +520,27 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   case) and the held-out-year comparison on synthetic multi-year data, plus `test_notebooks_phase4`;
   notebook count 4 → 6. Method unchanged (seed 42, windows-safe, no new methodology).
 
+
+## D43 — Phase 4 EM vectorized + restart-parallelized, no methodology change (2026-12-26, PM)
+
+- **Context:** Conor ran notebook 05 on the full multi-year data and it took ~3 days; notebook 06
+  (coupled HMM, joint-state EM over K_OL x K_DL, four-model comparison, LOYO) is heavier still, so
+  the per-sequence / per-timestep Python loops made it impractical.
+- **Change (implementation only, identical results):** `src/05_single_hmm.py` and
+  `src/06_chmm.py` now run the forward-backward recursion batched across all sequences
+  (`_forward_backward_batch`), vectorize the E-step transition-count and emission-stat accumulation
+  (einsum), vectorize the M-step transition updates, precompute role-specific log emissions once
+  (removing a K_DL x / K_OL x redundant recompute in 06), and skip the unused xi pass in the
+  variance M-step. `fit_single_multi` runs its >=20 restarts across cores (one left free, TASK.md
+  line 21) via `multiprocessing`, gated to n_restarts>=20 and >=2000 obs rows so tiny/test fits stay
+  serial. All spec defaults unchanged (20 restarts, <=200 iters, tol 1e-4, K in {3,4,5,6}, alpha
+  0.5 / kappa 1.0, seed 42). The two-pass M-step (variance recomputed under updated means) is
+  preserved exactly, so outputs match the previous code to ~1e-13.
+- **Speed (Pi 1-day sample):** 05 single-chain K=6 fit, 20 restarts: 265.5 s -> 19.4 s (~13.7x);
+  single restart 19.1 s -> 1.31 s (~14.6x). 06 coupled fit K=3x3: 8.33 s -> 0.75 s (~11.1x). Best
+  log-likelihood and n_iter are identical.
+- **Tests:** planted-coupling recovery, single-chain recovery, phase-4 multi-year and the 3 new
+  `TestHmmVectorization` regression tests (batched FB vs naive; optimized EM vs reference) all pass.
+  NOTE: the full 93-test suite's data-pipeline tests (loading the 100 MB+ canonical parquet) exceed
+  the exec environment's ~1.4 GB memory budget on the Pi and are OOM-killed; they do not touch 05/06
+  and are unchanged by this commit.

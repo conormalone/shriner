@@ -84,23 +84,25 @@ def simulate_coupled(K_OL, K_DL, T_OL, T_DL, mu_OL, var_OL, mu_DL, var_DL, start
 
 
 def _log_trans(T_OL, T_DL, K_OL, K_DL):
-    """Build joint (S x S) log transition from T_OL[z,w,z'] and T_DL[w,z,w']."""
-    S = K_OL * K_DL
-    lto = np.log(T_OL + EPS); ltd = np.log(T_DL + EPS)
-    lt = np.empty((S, S))
-    for z in range(K_OL):
-        for w in range(K_DL):
-            s = z * K_DL + w
-            for zp in range(K_OL):
-                for wp in range(K_DL):
-                    lt[s, zp * K_DL + wp] = lto[z, w, zp] + ltd[w, z, wp]
-    return lt
+    """Build joint (S x S) log transition from T_OL[z,w,z'] and T_DL[w,z,w'].
+
+    Vectorized: lt[(z,w),(z',w')] = log T_OL[z,w,z'] + log T_DL[w,z,w'].
+    """
+    lto = np.log(T_OL + EPS)  # (K_OL, K_DL, K_OL) indexed [z, w, z']
+    ltd = np.log(T_DL + EPS)  # (K_DL, K_OL, K_DL) indexed [w, z, w']
+    lt4 = lto[:, :, :, None] + ltd.transpose(1, 0, 2)[:, :, None, :]  # [z, w, z', w']
+    return lt4.reshape(K_OL * K_DL, K_OL * K_DL)
 
 
 def fit_coupled(seqs, K_OL, K_DL, coupling="coupled", alpha=ALPHA, kappa=KAPPA,
                 n_iter=N_ITER, tol=TOL, warm_OL=None, warm_DL=None, rng=None, track_ll=False):
     """Coupled / one-way / uncoupled EM (differ only in the transition parameterisation).
-    warm_OL/warm_DL: dict(mu, var) from the single-chain fit (warm-start)."""
+
+    warm_OL/warm_DL: dict(mu, var) from the single-chain fit (warm-start).  Vectorized:
+    the E-step forward-backward and emission/stat accumulation run over all sequences at
+    once; numerically equivalent to the previous per-sequence EM (same scaling, same
+    two-pass M-step with variances recomputed under the updated means).
+    """
     rng = rng or np.random.default_rng(SEED)
     D_OL = seqs[0][0].shape[1]; D_DL = seqs[0][1].shape[1]
     S = K_OL * K_DL
@@ -116,90 +118,80 @@ def fit_coupled(seqs, K_OL, K_DL, coupling="coupled", alpha=ALPHA, kappa=KAPPA,
         alldl = np.vstack([d for _, d in seqs])
         idx = rng.choice(len(alldl), K_DL, replace=False)
         mu_DL = alldl[idx].copy(); var_DL = np.ones((K_DL, D_DL))
-    # init transitions uncoupled
     T_OL = np.full((K_OL, K_DL, K_OL), 1.0 / K_OL)
     T_DL = np.full((K_DL, K_OL, K_DL), 1.0 / K_DL)
     start = np.full(S, 1.0 / S)
+
+    ol_list = [o for o, _ in seqs]
+    dl_list = [d for _, d in seqs]
+    ol_pad, mask, lengths = f05._pad_sequences(ol_list)
+    dl_pad, _, _ = f05._pad_sequences(dl_list)
+    total_len = max(int(lengths.sum()), 1)
+    ol_clean = np.nan_to_num(ol_pad, nan=0.0)
+    dl_clean = np.nan_to_num(dl_pad, nan=0.0)
+    fin_ol = ~np.isnan(ol_pad)
+    fin_dl = ~np.isnan(dl_pad)
+
     prev = None
     lls = []
     for it in range(n_iter):
         lt = _log_trans(T_OL, T_DL, K_OL, K_DL)
-        total_ll = 0.0
-        C = np.zeros((S, S)); C0 = np.zeros(S)
-        g_ol = np.zeros((K_OL, D_OL)); c_ol = np.zeros(K_OL)
-        g_dl = np.zeros((K_DL, D_DL)); c_dl = np.zeros(K_DL)
-        for ol, dl in seqs:
-            le = np.empty((len(ol), S))
-            for z in range(K_OL):
-                for w in range(K_DL):
-                    le[:, z * K_DL + w] = f05.log_normal_diag(ol, mu_OL[z], var_OL[z]) + f05.log_normal_diag(dl, mu_DL[w], var_DL[w])
-            ll, gamma, xi = f05.forward_backward(np.log(start + EPS), lt, le)
-            total_ll += ll
-            C += xi.sum(axis=0); C0 += gamma[0]
-            fin_ol = ~np.isnan(ol); fin_dl = ~np.isnan(dl)
-            for z in range(K_OL):
-                gz = gamma[:, z * K_DL:(z + 1) * K_DL].sum(axis=1)
-                c_ol[z] += gz.sum()
-                g_ol[z] += np.where(fin_ol, gz[:, None] * np.nan_to_num(ol, nan=0.0), 0.0).sum(axis=0)
-            for w in range(K_DL):
-                gw = gamma[:, w::K_DL].sum(axis=1)
-                c_dl[w] += gw.sum()
-                g_dl[w] += np.where(fin_dl, gw[:, None] * np.nan_to_num(dl, nan=0.0), 0.0).sum(axis=0)
-        C4 = C.reshape(K_OL, K_DL, K_OL, K_DL)  # [z,w,z',w']
+        log_start = np.log(start + EPS)
+        # E-step pass 1
+        lo_ol = f05._emit_batch(ol_pad, mu_OL, var_OL)
+        lo_dl = f05._emit_batch(dl_pad, mu_DL, var_DL)
+        le = (lo_ol[:, :, :, None] + lo_dl[:, :, None, :]).reshape(len(seqs), -1, S)
+        total_ll, gamma, C, C0 = f05._forward_backward_batch(log_start, lt, le, mask, need_xi=True)
+        gamma4 = gamma.reshape(len(seqs), -1, K_OL, K_DL)
+        gz = gamma4.sum(axis=3)   # (N, T, K_OL) marginal over w
+        gw = gamma4.sum(axis=2)   # (N, T, K_DL) marginal over z
+        c_ol = gz.sum(axis=(0, 1))
+        c_dl = gw.sum(axis=(0, 1))
+        g_ol = np.einsum('ntk,ntd->kd', gz, ol_clean)
+        g_dl = np.einsum('ntw,ntd->wd', gw, dl_clean)
         # transitions per coupling mode
+        C4 = C.reshape(K_OL, K_DL, K_OL, K_DL)  # [z,w,z',w']
         if coupling in ("coupled", "one_way_ol_on_dl"):
             C_OL = C4.sum(axis=3)  # [z,w,z']
         else:
-            C_OL = C4.sum(axis=(1, 3))  # [z,z'] (sum over w,w')
+            C_OL = C4.sum(axis=(1, 3))  # [z,z']
         if coupling in ("coupled", "one_way_dl_on_ol"):
             C_DL = C4.sum(axis=2).transpose(1, 0, 2)  # [w,z,w']
         else:
-            C_DL = C4.sum(axis=(0, 2))  # [w,w'] (sum over z,z')
+            C_DL = C4.sum(axis=(0, 2))  # [w,w']
         if coupling in ("coupled", "one_way_ol_on_dl"):
-            for z in range(K_OL):
-                for w in range(K_DL):
-                    row = C_OL[z, w] + alpha + kappa * np.eye(K_OL)[z]
-                    T_OL[z, w] = row / row.sum()
+            T_OL = C_OL + alpha + kappa * np.eye(K_OL)[:, None, :]
+            T_OL = T_OL / T_OL.sum(axis=-1, keepdims=True)
         else:
-            for z in range(K_OL):
-                row = C_OL[z] + alpha + kappa * np.eye(K_OL)[z]
-                T_OL[z, :, :] = (row / row.sum())[None, :]
+            T_OL = C_OL + alpha + kappa * np.eye(K_OL)
+            T_OL = T_OL / T_OL.sum(axis=-1, keepdims=True)
+            T_OL = np.broadcast_to(T_OL[:, None, :], (K_OL, K_DL, K_OL)).copy()
         if coupling in ("coupled", "one_way_dl_on_ol"):
-            for w in range(K_DL):
-                for z in range(K_OL):
-                    row = C_DL[w, z] + alpha + kappa * np.eye(K_DL)[w]
-                    T_DL[w, z] = row / row.sum()
+            T_DL = C_DL + alpha + kappa * np.eye(K_DL)[:, None, :]
+            T_DL = T_DL / T_DL.sum(axis=-1, keepdims=True)
         else:
-            for w in range(K_DL):
-                row = C_DL[w] + alpha + kappa * np.eye(K_DL)[w]
-                T_DL[w, :, :] = (row / row.sum())[None, :]
-        for z in range(K_OL):
-            mu_OL[z] = g_ol[z] / max(c_ol[z], 1e-9)
-        for w in range(K_DL):
-            mu_DL[w] = g_dl[w] / max(c_dl[w], 1e-9)
-        # variances (recompute with updated means)
-        g2_ol = np.zeros((K_OL, D_OL)); g2_dl = np.zeros((K_DL, D_DL))
-        for ol, dl in seqs:
-            le = np.empty((len(ol), S))
-            for z in range(K_OL):
-                for w in range(K_DL):
-                    le[:, z * K_DL + w] = f05.log_normal_diag(ol, mu_OL[z], var_OL[z]) + f05.log_normal_diag(dl, mu_DL[w], var_DL[w])
-            ll, gamma, xi = f05.forward_backward(np.log(start + EPS), lt, le)
-            fin_ol = ~np.isnan(ol); fin_dl = ~np.isnan(dl)
-            for z in range(K_OL):
-                gz = gamma[:, z * K_DL:(z + 1) * K_DL].sum(axis=1)
-                d = np.nan_to_num(ol, nan=0.0) - mu_OL[z]
-                g2_ol[z] += np.where(fin_ol, gz[:, None] * d * d, 0.0).sum(axis=0)
-            for w in range(K_DL):
-                gw = gamma[:, w::K_DL].sum(axis=1)
-                d = np.nan_to_num(dl, nan=0.0) - mu_DL[w]
-                g2_dl[w] += np.where(fin_dl, gw[:, None] * d * d, 0.0).sum(axis=0)
-        for z in range(K_OL):
-            var_OL[z] = np.maximum(g2_ol[z] / max(c_ol[z], 1e-9), 1e-6)
-        for w in range(K_DL):
-            var_DL[w] = np.maximum(g2_dl[w] / max(c_dl[w], 1e-9), 1e-6)
+            T_DL = C_DL + alpha + kappa * np.eye(K_DL)
+            T_DL = T_DL / T_DL.sum(axis=-1, keepdims=True)
+            T_DL = np.broadcast_to(T_DL[:, None, :], (K_DL, K_OL, K_DL)).copy()
+        # means (coupled M-step has no count guard, unlike the single chain)
+        mu_OL = g_ol / np.maximum(c_ol, 1e-9)[:, None]
+        mu_DL = g_dl / np.maximum(c_dl, 1e-9)[:, None]
+        # variances: recompute gamma with updated means (transition matrix lags one iter)
+        lo_ol2 = f05._emit_batch(ol_pad, mu_OL, var_OL)
+        lo_dl2 = f05._emit_batch(dl_pad, mu_DL, var_DL)
+        le2 = (lo_ol2[:, :, :, None] + lo_dl2[:, :, None, :]).reshape(len(seqs), -1, S)
+        _, gamma2, _, _ = f05._forward_backward_batch(log_start, lt, le2, mask, need_xi=False)
+        gamma42 = gamma2.reshape(len(seqs), -1, K_OL, K_DL)
+        gz2 = gamma42.sum(axis=3)
+        gw2 = gamma42.sum(axis=2)
+        diff_ol = ol_clean[:, :, None, :] - mu_OL[None, None, :, :]
+        g2_ol = np.einsum('ntk,ntkd->kd', gz2, np.where(fin_ol[:, :, None, :], diff_ol * diff_ol, 0.0))
+        diff_dl = dl_clean[:, :, None, :] - mu_DL[None, None, :, :]
+        g2_dl = np.einsum('ntw,ntwd->wd', gw2, np.where(fin_dl[:, :, None, :], diff_dl * diff_dl, 0.0))
+        var_OL = np.maximum(g2_ol / np.maximum(c_ol, 1e-9)[:, None], 1e-6)
+        var_DL = np.maximum(g2_dl / np.maximum(c_dl, 1e-9)[:, None], 1e-6)
         start = (C0 + alpha) / (C0 + alpha).sum()
-        cur = total_ll / max(sum(len(o) for o, _ in seqs), 1)
+        cur = total_ll / total_len
         lls.append(cur)
         if prev is not None and abs(cur - prev) < tol:
             break
