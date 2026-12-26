@@ -2,6 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 venv/
-artifacts/
+artifacts
 *.ipynb_checkpoints/
 .DS_Store
