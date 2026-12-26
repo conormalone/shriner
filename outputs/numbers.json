@@ -78171,5 +78171,396 @@
   "qc_notes": [
    "joint sequences 114; K_OL=3 K_DL=4 (<=36); warm-start from single-chain; alpha=0.5 kappa=1.0; coupling claim requires coupled/one-way to beat uncoupled (out of sample when folds exist)."
   ]
+ },
+ "evaluate": {
+  "meta": {
+   "generated_by": "src/07_evaluate.py",
+   "seed": 42,
+   "git_commit": "c61909b7d764f5f17748e62281b63451d7ade553",
+   "generated_at_utc": "2026-12-26T16:44:19Z"
+  },
+  "K": {
+   "OL": 3,
+   "DL": 4
+  },
+  "folds": {
+   "scheme": "leave_one_year_out",
+   "n_years": 1,
+   "n_folds": 1,
+   "year_groups": [
+    [
+     2026
+    ]
+   ],
+   "merged": [],
+   "per_fold": [
+    {
+     "n_train_reps": 0,
+     "n_val_reps": 86,
+     "player_disjoint_ol": true,
+     "player_disjoint_dl": true
+    }
+   ]
+  },
+  "outcome_prediction": {
+   "tasks": {
+    "OL": {
+     "label": "win_offense"
+    },
+    "DL": {
+     "label": "win_defense"
+    }
+   },
+   "feature_sets": {
+    "static": {
+     "n_features": 13,
+     "columns": [
+      "trunk_lean",
+      "knee",
+      "hip",
+      "elbow",
+      "wrist_elev",
+      "punch_asymmetry",
+      "balance",
+      "opp_trunk_lean",
+      "opp_knee",
+      "opp_hip",
+      "opp_elbow",
+      "opp_wrist_elev",
+      "opp_balance"
+     ]
+    },
+    "coupled_state": {
+     "n_features": 32,
+     "columns": [
+      "occ_ol_0",
+      "occ_ol_1",
+      "occ_ol_2",
+      "occ_dl_0",
+      "occ_dl_1",
+      "occ_dl_2",
+      "occ_dl_3",
+      "end_ol_0",
+      "end_ol_1",
+      "end_ol_2",
+      "end_dl_0",
+      "end_dl_1",
+      "end_dl_2",
+      "end_dl_3",
+      "trans_ol_0_1",
+      "trans_ol_0_2",
+      "trans_ol_1_0",
+      "trans_ol_1_2",
+      "trans_ol_2_0",
+      "trans_ol_2_1",
+      "trans_dl_0_1",
+      "trans_dl_0_2",
+      "trans_dl_0_3",
+      "trans_dl_1_0",
+      "trans_dl_1_2",
+      "trans_dl_1_3",
+      "trans_dl_2_0",
+      "trans_dl_2_1",
+      "trans_dl_2_3",
+      "trans_dl_3_0",
+      "trans_dl_3_1",
+      "trans_dl_3_2"
+     ]
+    },
+    "combined": {
+     "n_features": 45
+    }
+   },
+   "window_bins": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "metrics": [
+    {
+     "role": "OL",
+     "feature_set": "static",
+     "model": "logistic",
+     "roc_auc": 0.785714,
+     "brier": 0.183278,
+     "log_loss": 0.540658,
+     "n": 54,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "OL",
+     "feature_set": "static",
+     "model": "hgb",
+     "roc_auc": 0.880495,
+     "brier": 0.171095,
+     "log_loss": 0.528129,
+     "n": 54,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "OL",
+     "feature_set": "coupled_state",
+     "model": "logistic",
+     "roc_auc": 0.934066,
+     "brier": 0.105507,
+     "log_loss": 0.334056,
+     "n": 54,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "OL",
+     "feature_set": "coupled_state",
+     "model": "hgb",
+     "roc_auc": 0.902473,
+     "brier": 0.157449,
+     "log_loss": 0.492003,
+     "n": 54,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "OL",
+     "feature_set": "combined",
+     "model": "logistic",
+     "roc_auc": 0.975275,
+     "brier": 0.076865,
+     "log_loss": 0.266227,
+     "n": 54,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "OL",
+     "feature_set": "combined",
+     "model": "hgb",
+     "roc_auc": 0.93956,
+     "brier": 0.144783,
+     "log_loss": 0.468093,
+     "n": 54,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "DL",
+     "feature_set": "static",
+     "model": "logistic",
+     "roc_auc": 0.738437,
+     "brier": 0.192089,
+     "log_loss": 0.562894,
+     "n": 52,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "DL",
+     "feature_set": "static",
+     "model": "hgb",
+     "roc_auc": 0.877193,
+     "brier": 0.151997,
+     "log_loss": 0.472148,
+     "n": 52,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "DL",
+     "feature_set": "coupled_state",
+     "model": "logistic",
+     "roc_auc": 0.899522,
+     "brier": 0.128046,
+     "log_loss": 0.40281,
+     "n": 52,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "DL",
+     "feature_set": "coupled_state",
+     "model": "hgb",
+     "roc_auc": 0.916268,
+     "brier": 0.150343,
+     "log_loss": 0.470051,
+     "n": 52,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "DL",
+     "feature_set": "combined",
+     "model": "logistic",
+     "roc_auc": 0.992026,
+     "brier": 0.061444,
+     "log_loss": 0.237541,
+     "n": 52,
+     "fold_mode": "in_sample_single_fold"
+    },
+    {
+     "role": "DL",
+     "feature_set": "combined",
+     "model": "hgb",
+     "roc_auc": 0.931419,
+     "brier": 0.130777,
+     "log_loss": 0.424918,
+     "n": 52,
+     "fold_mode": "in_sample_single_fold"
+    }
+   ],
+   "diagnostic_whole_rep_viterbi": {
+    "included": true,
+    "note": "leaky (whole rep incl. future); not a valid prediction",
+    "metrics": [
+     {
+      "role": "OL",
+      "model": "logistic",
+      "roc_auc": 0.875,
+      "brier": 0.141389,
+      "log_loss": 0.430606,
+      "n": 54
+     },
+     {
+      "role": "OL",
+      "model": "hgb",
+      "roc_auc": 0.75,
+      "brier": 0.203705,
+      "log_loss": 0.59389,
+      "n": 54
+     },
+     {
+      "role": "DL",
+      "model": "logistic",
+      "roc_auc": 0.751196,
+      "brier": 0.19171,
+      "log_loss": 0.553419,
+      "n": 52
+     },
+     {
+      "role": "DL",
+      "model": "hgb",
+      "roc_auc": 0.721691,
+      "brier": 0.209684,
+      "log_loss": 0.605439,
+      "n": 52
+     }
+    ]
+   }
+  },
+  "transition_rates": {
+   "conditional_DL_entry_given_OL": [
+    [
+     0.274351,
+     0.190747,
+     0.209416,
+     0.325487
+    ],
+    [
+     0.283636,
+     0.153636,
+     0.266364,
+     0.296364
+    ],
+    [
+     0.307255,
+     0.079659,
+     0.523471,
+     0.089616
+    ]
+   ],
+   "marginal_DL_entry": [
+    0.285338,
+    0.151565,
+    0.302801,
+    0.260297
+   ],
+   "n_obs_by_ol_state": [
+    1232.0,
+    1100.0,
+    703.0
+   ],
+   "hypotheses": [
+    {
+     "id": "H1",
+     "ol_state": 2,
+     "dl_state": 3,
+     "observed_rate": 0.089616,
+     "marginal_rate": 0.260297,
+     "shuffle_null_p": 1.0,
+     "n_shuffles": 500,
+     "holm_adjusted_p": 1.0,
+     "ci_ol_clustered": [
+      0.062709,
+      0.113548
+     ],
+     "ci_dl_clustered": [
+      0.061418,
+      0.118509
+     ],
+     "ci_reported": [
+      0.061418,
+      0.118509
+     ]
+    },
+    {
+     "id": "H2",
+     "ol_state": 0,
+     "dl_state": 0,
+     "observed_rate": 0.274351,
+     "marginal_rate": 0.285338,
+     "shuffle_null_p": 0.5,
+     "n_shuffles": 500,
+     "holm_adjusted_p": 1.0,
+     "ci_ol_clustered": [
+      0.233763,
+      0.309677
+     ],
+     "ci_dl_clustered": [
+      0.240844,
+      0.31237
+     ],
+     "ci_reported": [
+      0.233763,
+      0.309677
+     ]
+    },
+    {
+     "id": "H3",
+     "ol_state": 1,
+     "dl_state": 2,
+     "observed_rate": 0.266364,
+     "marginal_rate": 0.302801,
+     "shuffle_null_p": 0.86,
+     "n_shuffles": 500,
+     "holm_adjusted_p": 1.0,
+     "ci_ol_clustered": [
+      0.211526,
+      0.330614
+     ],
+     "ci_dl_clustered": [
+      0.206484,
+      0.329325
+     ],
+     "ci_reported": [
+      0.206484,
+      0.329325
+     ]
+    }
+   ],
+   "null_shuffles": 500
+  },
+  "coupled_gain": {
+   "observed_gain_in_sample": 0.012408,
+   "uncoupled_ll": -10.449853,
+   "coupled_ll": -10.437445,
+   "null": {
+    "n_shuffles": 500,
+    "p_value": 0.084,
+    "null_95_range": [
+     -0.161927,
+     0.047342
+    ]
+   }
+  },
+  "qc_notes": [
+   "fold 0: n_train=0 n_val=86 disjoint_ol=True disjoint_dl=True",
+   "OL single-chain: finite=True; transition row-sum max dev=0.00e+00",
+   "DL single-chain: finite=True; transition row-sum max dev=0.00e+00",
+   "coupled T_OL: finite=True; row-sum max dev=2.22e-16",
+   "coupled T_DL: finite=True; row-sum max dev=2.22e-16",
+   "OL state shares: [0.408701, 0.360114, 0.231185]",
+   "DL state shares: [0.276913, 0.164497, 0.293744, 0.264846]"
+  ]
  }
 }

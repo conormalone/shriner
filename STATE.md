@@ -1,6 +1,6 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-26 (PM, D43: Phase 4 EM vectorized + restart-parallelized, no methodology change)
+Last updated: 2026-12-26 (PM, D44: Phase 5 step-5 evaluation built + Pi smoke run)
 
 ## Phase
 
@@ -51,9 +51,17 @@ Last updated: 2026-12-26 (PM, D43: Phase 4 EM vectorized + restart-parallelized,
   runs the uncoupled/one-way/fully-coupled comparison by held-out **year** on multi-year data
   (in-sample descriptive on one year). Added `TestPhase4MultiYear` (6 tests) exercising the
   multi-year path on synthetic data, plus `test_notebooks_phase4`. Notebook count 4 → 6.
-- **Next: step 5 (evaluation, `07_evaluate.py`)** — outcome-prediction with forward-filtered state
-  posteriors, the static-contact baseline (Q1) vs. coupled-state features, leave-one-year-out with
-  player-disjoint assertion, hypotheses in `hypotheses.md` before testing.
+- **Phase 5 (step 5) evaluation — BUILT (D44).** `hypotheses.md` (3 pre-registered transition
+  hypotheses) + `PHASE5_SPEC.md` + `src/07_evaluate.py` + `notebooks/07_step5_evaluation.ipynb` +
+  `TestPhase5` (11 tests). Outcome prediction (forward-filtered coupled-state posteriors, no
+  backward pass, up to contact +0.4 s) vs. the Q1 static contact baseline vs. combined, with
+  logistic regression + HistGradientBoostingClassifier (ROC-AUC/Brier/log-loss); leave-one-year-out
+  with player-disjoint assertion + year merging; transition-rate hypotheses with rep-level
+  pairing-shuffle null (>=500), player-clustered bootstrap (wider of OL/DL), Holm; coupled-vs-
+  uncoupled held-out LL gain with its own shuffle null. No frame-level permutation p-values.
+  Pi run (1 year, in-sample): coupled-state beats static in-sample for both roles; H1 is a null
+  (see `outputs/evaluation.md`). Out-of-sample claim belongs to Conor's multi-year laptop run.
+- **Next: step 6 (Q3, only if time) / step 7 (submission, `09`).**
 
 
 ## Standing rule — notebook paths (D33, Conor 2026-12-17 16:56 GMT)
@@ -287,12 +295,12 @@ cycle — see "Analysis population facts" below for the current numbers.**
 
 ## Next
 
-- Phase 4: run `src/05_single_hmm.py` (K ∈ {3,4,5,6}, 20 restarts, sticky Dirichlet) →
-  `outputs/state_dictionary.csv` + `numbers.json["single_hmm"]`; then `src/06_chmm.py` (custom numpy
-  EM, planted-coupling recovery already green, uncoupled/one-way/fully-coupled comparison) →
-  `numbers.json["chmm"]` + `state_cards.md`. State names are `[CHECK]` until Conor confirms.
-- Then step 5 (evaluation, `07_evaluate.py`): filtered-state-posterior features, outcome models,
-  transition hypotheses, out-of-sample comparison vs the Q1 static baseline.
+- Step 6 (Q3, only if time, `08`): share of each player's reps in the "enough" zone; odd/even
+  split-half reliability; technique-only expected win probability.
+- Step 7 (submission, `09`): `submission.html`/`submission.md` + `qa_prep.md` + `REPRODUCE.md`;
+  `REPORT.md` with the QC attrition summary, state definitions, conditional transition comparison
+  (null p-values + intervals), cross-validated ROC-AUC/Brier/log-loss, and Q1 thresholds.
+- Freeze by Jan 8: clean `run_all.sh`; confirm `numbers.json` matches the submission.
 - Keep the D12 fold handling: leave-one-year-out, no crash on one year.
 
 ## Gate rule — end-to-end synthetic run every cycle (D35, Conor 2026-12-18)

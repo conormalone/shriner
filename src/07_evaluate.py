@@ -1,0 +1,973 @@
+#!/usr/bin/env python
+"""Phase 5: evaluation (TASK.md step 5) -> numbers.json["evaluate"] + outputs/evaluation.md.
+
+Outcome prediction without leakage (forward-filtered coupled-state posteriors up to
+contact + 0.4 s) vs. the static Q1 contact baseline; transition-hypothesis tests
+(conditional DL transition rates given the OL state, shuffle null, player-clustered
+bootstrap, Holm); and the coupled-vs-uncoupled held-out log-likelihood gain with a
+rep-level pairing-shuffle null.  No frame-level permutation p-values.
+
+Reuses the single-chain (05) and coupled (06) numpy machinery by file-path import.
+"""
+import argparse
+import importlib.util
+import json
+import os
+import sys
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    import resource
+except Exception:  # pragma: no cover - Windows
+    resource = None
+
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+
+REPO = Path(__file__).resolve().parents[1]
+RAW = Path(os.environ.get("SHRINE_RAW", str(Path.home() / "data" / "shrine")))
+ART = Path(os.environ.get("SHRINE_ARTIFACTS", str(REPO / "artifacts")))
+OUT = Path(os.environ.get("SHRINE_OUTPUTS", str(REPO / "outputs")))
+
+SEED = 42
+N_SHUFFLES = 500
+N_BOOT = 500
+WINDOW_BINS = (0, 1, 2, 3)          # [contact, contact + 0.4 s): 100 ms bins 0..3
+STATIC_OWN = ["trunk_lean", "knee", "hip", "elbow", "wrist_elev", "punch_asymmetry", "balance"]
+STATIC_OPP = ["opp_trunk_lean", "opp_knee", "opp_hip", "opp_elbow", "opp_wrist_elev", "opp_balance"]
+# The three pre-registered hypotheses: (ol_state, dl_state) -> "DL more likely to enter dl_state".
+HYPOTHESES = [
+    {"id": "H1", "ol_state": 2, "dl_state": 3},   # tight/coiled set -> low-hand violent counter
+    {"id": "H2", "ol_state": 0, "dl_state": 0},   # extended punch -> high-hand active
+    {"id": "H3", "ol_state": 1, "dl_state": 2},   # neutral/engaged -> high-hand set/patient
+]
+
+
+def log(msg):
+    print(f"[07] {msg}", flush=True)
+
+
+def rss_mb():
+    if resource is None:
+        return None
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+
+
+def rss_str():
+    rss = rss_mb()
+    return "n/a" if rss is None else f"{rss:.0f}"
+
+
+def load_f05():
+    path = Path(__file__).resolve().parent / "05_single_hmm.py"
+    spec = importlib.util.spec_from_file_location("f05_eval", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def load_f06():
+    path = Path(__file__).resolve().parent / "06_chmm.py"
+    spec = importlib.util.spec_from_file_location("f06_eval", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+f05 = load_f05()
+f06 = load_f06()
+
+
+def _as_str_or_none(v):
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return str(v)
+
+
+def _as_float_or_none(v):
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return float(v)
+
+
+def _z(o, mean, std):
+    return (o - mean) / np.maximum(std, 1e-6)
+
+
+def _round(v, nd=6):
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if np.isnan(f) or np.isinf(f):
+        return None
+    return round(f, nd)
+
+
+# ----------------------------------------------------------------------------------
+# Sequence assembly with metadata (clip/rep/year/period/player ids + bin_index)
+# ----------------------------------------------------------------------------------
+def build_joint_meta():
+    """Returns (joint, population). joint is a list of dicts:
+    {clip_id, rep_id, year, period, player_id_ol, player_id_dl, bin_index (T,), ol (T,D_OL),
+     dl (T,D_DL)} -- OL and DL aligned on the shared bin_index grid."""
+    apop = f05.load_population_module()
+    clips = pq.read_table(ART / "clips.parquet").to_pandas()
+    reps = pq.read_table(ART / "reps.parquet").to_pandas()
+    clips, reps = apop.filter_population(clips, reps)
+    population = apop.population_record(
+        pq.read_table(ART / "clips.parquet").to_pandas(),
+        pq.read_table(ART / "reps.parquet").to_pandas())
+    feats = pq.read_table(ART / "features.parquet").to_pandas()
+    a_ids = set(clips["clip_id"].astype(str))
+    feats = feats[feats["clip_id"].astype(str).isin(a_ids)]
+    rep_info = {}
+    for _, r in reps.iterrows():
+        rep_info[str(r["rep_id"])] = {
+            "year": r["year"],
+            "period": str(r["period"]),
+            "player_id_offense": _as_str_or_none(r.get("player_id_offense")),
+            "player_id_defense": _as_str_or_none(r.get("player_id_defense")),
+        }
+    joint = []
+    for cid, g in feats.groupby("clip_id", sort=True):
+        g = g.sort_values("bin_index")
+        ol = g[g["role"] == "OL"].sort_values("bin_index")
+        dl = g[g["role"] == "DL"].sort_values("bin_index")
+        shared = np.intersect1d(ol["bin_index"].to_numpy(), dl["bin_index"].to_numpy())
+        if shared.size < 2:
+            continue
+        ol = ol[ol["bin_index"].isin(shared)].sort_values("bin_index")
+        dl = dl[dl["bin_index"].isin(shared)].sort_values("bin_index")
+        rep_id = str(g["rep_id"].iloc[0])
+        info = rep_info.get(rep_id, {})
+        joint.append({
+            "clip_id": str(cid),
+            "rep_id": rep_id,
+            "year": g["year"].iloc[0],
+            "period": str(g["period"].iloc[0]),
+            "player_id_ol": info.get("player_id_offense"),
+            "player_id_dl": info.get("player_id_defense"),
+            "bin_index": ol["bin_index"].to_numpy(),
+            "ol": ol[f05.OL_FEATURES].to_numpy(dtype=np.float64),
+            "dl": dl[f05.DL_FEATURES].to_numpy(dtype=np.float64),
+        })
+    return joint, population
+
+
+# ----------------------------------------------------------------------------------
+# Forward-only filter (no backward pass, no full-rep Viterbi)
+# ----------------------------------------------------------------------------------
+def forward_filter_joint(ol, dl, K_OL, K_DL, model):
+    """Forward filter over joint states; returns (filt_ol (T,K_OL), filt_dl (T,K_DL),
+    filt (T, K_OL*K_DL)). Strictly causal. Inputs are already z-scored."""
+    S = K_OL * K_DL
+    lt = f06._log_trans(model["T_OL"], model["T_DL"], K_OL, K_DL)
+    log_start = np.log(model["start"] + f05.EPS)
+    T = len(ol)
+    le = np.empty((T, S))
+    for z in range(K_OL):
+        for w in range(K_DL):
+            le[:, z * K_DL + w] = (
+                f05.log_normal_diag(ol, model["mu_OL"][z], model["var_OL"][z])
+                + f05.log_normal_diag(dl, model["mu_DL"][w], model["var_DL"][w]))
+    alpha = np.empty((T, S))
+    a = log_start + le[0]
+    alpha[0] = a - f05.logsumexp(a)
+    for t in range(1, T):
+        a = f05.logsumexp(alpha[t - 1][:, None] + lt, axis=0) + le[t]
+        alpha[t] = a - f05.logsumexp(a)
+    filt = np.exp(alpha)
+    filt4 = filt.reshape(T, K_OL, K_DL)
+    return filt4.sum(axis=2), filt4.sum(axis=1), filt
+
+
+def _off_diag_index(i, j, K):
+    return i * (K - 1) + (j if j < i else j - 1)
+
+
+def coupled_state_feature_names(K_OL, K_DL):
+    names = [f"occ_ol_{z}" for z in range(K_OL)]
+    names += [f"occ_dl_{w}" for w in range(K_DL)]
+    names += [f"end_ol_{z}" for z in range(K_OL)]
+    names += [f"end_dl_{w}" for w in range(K_DL)]
+    for i in range(K_OL):
+        for j in range(K_OL):
+            if i != j:
+                names.append(f"trans_ol_{i}_{j}")
+    for i in range(K_DL):
+        for j in range(K_DL):
+            if i != j:
+                names.append(f"trans_dl_{i}_{j}")
+    return names
+
+
+def coupled_state_features(ol, dl, bin_index, K_OL, K_DL, model, window_bins=WINDOW_BINS):
+    """Per-clip forward-filtered coupled-state feature vector (no leakage). Inputs z-scored."""
+    filt_ol, filt_dl, filt = forward_filter_joint(ol, dl, K_OL, K_DL, model)
+    win_idx = np.where(np.isin(bin_index, window_bins))[0]
+    if win_idx.size == 0:
+        return None
+    occ_ol = filt_ol[win_idx].mean(axis=0)
+    occ_dl = filt_dl[win_idx].mean(axis=0)
+    end_ol = filt_ol[win_idx[-1]]
+    end_dl = filt_dl[win_idx[-1]]
+    states = filt.argmax(axis=1)[win_idx]
+    z_seq = states // K_DL
+    w_seq = states % K_DL
+    trans_ol = np.zeros(K_OL * (K_OL - 1))
+    trans_dl = np.zeros(K_DL * (K_DL - 1))
+    for i in range(1, len(win_idx)):
+        z0, z1 = int(z_seq[i - 1]), int(z_seq[i])
+        w0, w1 = int(w_seq[i - 1]), int(w_seq[i])
+        if z0 != z1:
+            trans_ol[_off_diag_index(z0, z1, K_OL)] += 1.0
+        if w0 != w1:
+            trans_dl[_off_diag_index(w0, w1, K_DL)] += 1.0
+    return np.concatenate([occ_ol, occ_dl, end_ol, end_dl, trans_ol, trans_dl])
+
+
+def _emit_matrix(obs, model):
+    K = model["mu"].shape[0]
+    le = np.empty((len(obs), K))
+    for k in range(K):
+        le[:, k] = f05.log_normal_diag(obs, model["mu"][k], model["var"][k])
+    return le
+
+
+def whole_rep_viterbi_features(ol, dl, bin_index, K_OL, K_DL, model_ol, model_dl,
+                               window_bins=WINDOW_BINS):
+    """Leaky diagnostic: Viterbi over the WHOLE rep, then the same window summary.
+
+    Inputs z-scored. Uses the full sequence (future included) -> NOT a valid prediction."""
+    ol_z = f05.viterbi(np.log(model_ol["start"] + f05.EPS), np.log(model_ol["T"] + f05.EPS),
+                       _emit_matrix(ol, model_ol))
+    dl_w = f05.viterbi(np.log(model_dl["start"] + f05.EPS), np.log(model_dl["T"] + f05.EPS),
+                       _emit_matrix(dl, model_dl))
+    win_idx = np.where(np.isin(bin_index, window_bins))[0]
+    if win_idx.size == 0:
+        return None
+    z_seq = ol_z[win_idx]
+    w_seq = dl_w[win_idx]
+    occ_ol = _onehot_mean(z_seq, K_OL)
+    occ_dl = _onehot_mean(w_seq, K_DL)
+    end_ol = _onehot(z_seq[-1], K_OL)
+    end_dl = _onehot(w_seq[-1], K_DL)
+    trans_ol = np.zeros(K_OL * (K_OL - 1))
+    trans_dl = np.zeros(K_DL * (K_DL - 1))
+    for i in range(1, len(win_idx)):
+        z0, z1 = int(z_seq[i - 1]), int(z_seq[i])
+        w0, w1 = int(w_seq[i - 1]), int(w_seq[i])
+        if z0 != z1:
+            trans_ol[_off_diag_index(z0, z1, K_OL)] += 1.0
+        if w0 != w1:
+            trans_dl[_off_diag_index(w0, w1, K_DL)] += 1.0
+    return np.concatenate([occ_ol, occ_dl, end_ol, end_dl, trans_ol, trans_dl])
+
+
+def _onehot(s, K):
+    v = np.zeros(K)
+    v[int(s)] = 1.0
+    return v
+
+
+def _onehot_mean(s, K):
+    v = np.zeros(K)
+    for s_ in s:
+        v[int(s_)] += 1.0
+    return v / max(len(s), 1)
+
+
+# ----------------------------------------------------------------------------------
+# Static Q1 contact baseline (from q1_rows_n3d.parquet, time_bin 0)
+# ----------------------------------------------------------------------------------
+def build_static_baseline():
+    """dict rep_id -> {static_ol (13,), static_dl (13,)} from the Q1 contact-time rows."""
+    q1 = pq.read_table(ART / "q1_rows_n3d.parquet").to_pandas()
+    q1 = q1[q1["time_bin"] == 0]
+    out = {}
+    for _, r in q1.iterrows():
+        rep_id = str(r["rep_id"])
+        row = out.setdefault(rep_id, {"static_ol": None, "static_dl": None})
+        own = np.asarray([r[c] if not pd.isna(r[c]) else np.nan for c in STATIC_OWN], dtype=np.float64)
+        opp = np.asarray([r[c] if not pd.isna(r[c]) else np.nan for c in STATIC_OPP], dtype=np.float64)
+        feat = np.concatenate([own, opp])
+        if str(r["role"]) == "OL":
+            row["static_ol"] = feat
+        else:
+            row["static_dl"] = feat
+    return out
+
+
+# ----------------------------------------------------------------------------------
+# Fold construction (leave-one-year-out with player-recurrence year merging)
+# ----------------------------------------------------------------------------------
+def build_folds(reps):
+    """Group reps into leave-one-year-out folds; merge years that share any player id.
+
+    Returns (folds, report) where folds is a list of lists of rep_ids."""
+    rep_year = {}
+    rep_ol_player = {}
+    rep_dl_player = {}
+    for _, r in reps.iterrows():
+        rid = str(r["rep_id"])
+        rep_year[rid] = r["year"]
+        rep_ol_player[rid] = _as_str_or_none(r.get("player_id_offense"))
+        rep_dl_player[rid] = _as_str_or_none(r.get("player_id_defense"))
+    years = sorted({y for y in rep_year.values()})
+    parent = {y: y for y in years}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def join(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for pidset in (rep_ol_player, rep_dl_player):
+        pid_years = {}
+        for rid, y in rep_year.items():
+            pid = pidset.get(rid)
+            if pid is not None:
+                pid_years.setdefault(pid, set()).add(y)
+        for ys in pid_years.values():
+            ys = sorted(ys)
+            for i in range(1, len(ys)):
+                join(ys[0], ys[i])
+    groups = defaultdict(list)
+    for y in years:
+        groups[find(y)].append(y)
+    year_groups = [sorted(g) for g in groups.values()]
+    folds = [[rid for rid, y in rep_year.items() if y in g] for g in year_groups]
+    report = {
+        "n_years": len(years),
+        "year_groups": year_groups,
+        "merged": [g for g in year_groups if len(g) > 1],
+        "n_folds": len(year_groups),
+    }
+    return folds, report
+
+
+def assert_player_disjoint(folds, rep_ol_player, rep_dl_player):
+    result = []
+    for val_ids in folds:
+        val = set(val_ids)
+        train = {rid for f in folds if f is not val_ids for rid in f}
+        ol_val = {rep_ol_player[r] for r in val if rep_ol_player.get(r) is not None}
+        ol_train = {rep_ol_player[r] for r in train if rep_ol_player.get(r) is not None}
+        dl_val = {rep_dl_player[r] for r in val if rep_dl_player.get(r) is not None}
+        dl_train = {rep_dl_player[r] for r in train if rep_dl_player.get(r) is not None}
+        result.append({
+            "n_train_reps": len(train), "n_val_reps": len(val),
+            "player_disjoint_ol": bool(ol_val.isdisjoint(ol_train)),
+            "player_disjoint_dl": bool(dl_val.isdisjoint(dl_train)),
+        })
+    return result
+
+
+# ----------------------------------------------------------------------------------
+# Single-chain smoothed posteriors -> conditional DL transition rates given OL state
+# ----------------------------------------------------------------------------------
+def single_chain_argmax(obs_list, model):
+    """Argmax of each sequence's SMOTHED gamma (full forward-backward). Inputs z-scored."""
+    out = []
+    for o in obs_list:
+        le = _emit_matrix(o, model)
+        _, gamma, _ = f05.forward_backward(
+            np.log(model["start"] + f05.EPS), np.log(model["T"] + f05.EPS), le)
+        out.append(gamma.argmax(axis=1))
+    return out
+
+
+def conditional_dl_entry_rates(ol_states_by_clip, dl_states_by_clip, K_OL, K_DL):
+    """P(DL next = w' | OL = z) from aligned argmax sequences.
+
+    Returns (entry (K_OL,K_DL), trans (K_OL,K_DL,K_DL), n_obs (K_OL,))."""
+    entry = np.zeros((K_OL, K_DL))
+    trans = np.zeros((K_OL, K_DL, K_DL))
+    n_obs = np.zeros(K_OL)
+    for zs, ws in zip(ol_states_by_clip, dl_states_by_clip):
+        T = min(len(zs), len(ws))
+        for t in range(T - 1):
+            z = int(zs[t])
+            w = int(ws[t])
+            wn = int(ws[t + 1])
+            entry[z, wn] += 1.0
+            trans[z, w, wn] += 1.0
+            n_obs[z] += 1.0
+    entry = entry / np.maximum(n_obs[:, None], 1e-9)
+    denom = np.maximum(trans.sum(axis=2), 1e-9)
+    trans = trans / denom[:, :, None]
+    return entry, trans, n_obs
+
+
+def marginal_dl_entry_rate(dl_states_by_clip, K_DL):
+    n = np.zeros(K_DL)
+    total = 0
+    for ws in dl_states_by_clip:
+        for t in range(len(ws) - 1):
+            n[int(ws[t + 1])] += 1.0
+            total += 1.0
+    return n / max(total, 1)
+
+
+# ----------------------------------------------------------------------------------
+# Shuffle null (pair each OL sequence with a different rep's DL sequence)
+# ----------------------------------------------------------------------------------
+def shuffle_pairings(joint, rng):
+    """List of (ol_clip, dl_clip) mismatched pairings, one per OL clip.
+
+    Each OL clip is paired with a DL clip of a DIFFERENT rep, same period and year."""
+    buckets = defaultdict(lambda: {"ol": [], "dl": []})
+    for j in joint:
+        buckets[(j["period"], j["year"])]["ol"].append(j)
+        buckets[(j["period"], j["year"])]["dl"].append(j)
+    pairs = []
+    for key in buckets:
+        ols = buckets[key]["ol"]
+        dls = buckets[key]["dl"]
+        if not ols or not dls:
+            continue
+        perm = rng.permutation(len(dls))
+        for i, o in enumerate(ols):
+            j = int(perm[i % len(dls)])
+            d = dls[j]
+            if d["rep_id"] == o["rep_id"] and len(dls) > 1:
+                d = dls[(j + 1) % len(dls)]
+            pairs.append((o, d))
+    return pairs
+
+
+def align_bins(ol_bins, dl_bins, ol_seq, dl_seq):
+    """Align two sequences on shared bin_index; returns (ol_aligned, dl_aligned) or (None, None)."""
+    common = np.intersect1d(np.asarray(ol_bins), np.asarray(dl_bins))
+    if common.size < 2:
+        return None, None
+    oi = np.isin(np.asarray(ol_bins), common)
+    di = np.isin(np.asarray(dl_bins), common)
+    return np.asarray(ol_seq)[oi], np.asarray(dl_seq)[di]
+
+
+def holm(pvals):
+    p = np.asarray(pvals, dtype=np.float64)
+    n = len(p)
+    order = np.argsort(p)
+    adjusted = np.empty(n)
+    for rank, idx in enumerate(order):
+        adjusted[idx] = min(1.0, p[idx] * (n - rank))
+    running = 0.0
+    for idx in order:
+        running = max(running, adjusted[idx])
+        adjusted[idx] = running
+    return adjusted
+
+
+# ----------------------------------------------------------------------------------
+# Outcome-prediction models and metrics
+# ----------------------------------------------------------------------------------
+def _fit_predict(Xtr, ytr, Xva, model_name):
+    from sklearn.impute import SimpleImputer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.preprocessing import StandardScaler
+    imp = SimpleImputer(strategy="mean")
+    Xtr = imp.fit_transform(Xtr)
+    Xva = imp.transform(Xva)
+    if model_name == "logistic":
+        sc = StandardScaler()
+        Xtr = sc.fit_transform(Xtr)
+        Xva = sc.transform(Xva)
+        # regularized (L2) logistic regression: L2 is the default in every sklearn version
+        m = LogisticRegression(max_iter=2000)
+    else:
+        m = HistGradientBoostingClassifier(random_state=SEED)
+    m.fit(Xtr, ytr)
+    return m.predict_proba(Xva)[:, 1], m
+
+
+def _metrics(y, p):
+    from sklearn.metrics import roc_auc_score, brier_score_loss, log_loss
+    try:
+        auc = float(roc_auc_score(y, p))
+    except ValueError:
+        auc = None
+    return auc, float(brier_score_loss(y, p)), float(log_loss(y, p))
+
+
+# ----------------------------------------------------------------------------------
+# Main
+# ----------------------------------------------------------------------------------
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--no-stamp", action="store_true")
+    ap.add_argument("--n-shuffles", type=int, default=N_SHUFFLES)
+    ap.add_argument("--n-boot", type=int, default=N_BOOT)
+    args = ap.parse_args()
+    import time
+    t0 = time.time()
+    for p in (ART / "features.parquet", ART / "reps.parquet", ART / "clips.parquet",
+              ART / "q1_rows_n3d.parquet"):
+        if not p.exists():
+            raise FileNotFoundError(f"missing {p} (set SHRINE_ARTIFACTS)")
+
+    K_OL, K_DL = 3, 4
+    num_path = OUT / "numbers.json"
+    if num_path.exists():
+        try:
+            sh = json.loads(num_path.read_text(encoding="utf-8")).get("single_hmm") or {}
+            K_OL = int(sh.get("chosen_K", {}).get("OL", 3))
+            K_DL = int(sh.get("chosen_K", {}).get("DL", 4))
+        except Exception:
+            pass
+    log(f"K_OL={K_OL} K_DL={K_DL} (forced by Conor; no K re-selection)")
+
+    joint, population = build_joint_meta()
+    log(f"population {population['id']}: {len(joint)} joint clip-sequences")
+
+    reps = pq.read_table(ART / "reps.parquet").to_pandas()
+    rep_ol_player = {}
+    rep_dl_player = {}
+    rep_year = {}
+    rep_win_ol = {}
+    rep_win_dl = {}
+    for _, r in reps.iterrows():
+        rid = str(r["rep_id"])
+        rep_year[rid] = r["year"]
+        rep_ol_player[rid] = _as_str_or_none(r.get("player_id_offense"))
+        rep_dl_player[rid] = _as_str_or_none(r.get("player_id_defense"))
+        rep_win_ol[rid] = _as_float_or_none(r.get("win_offense"))
+        rep_win_dl[rid] = _as_float_or_none(r.get("win_defense"))
+
+    folds, fold_report = build_folds(reps)
+    fold_disjoint = assert_player_disjoint(folds, rep_ol_player, rep_dl_player)
+    n_folds = len(folds)
+    log(f"folds: n_years={fold_report['n_years']} n_folds={n_folds} "
+        f"merged={fold_report['merged']}")
+
+    # ---- descriptive single-chain fits (full data) + conditional transition rates ----
+    ol_seqs = [j["ol"] for j in joint]
+    dl_seqs = [j["dl"] for j in joint]
+    ol_scaled, ol_mean, ol_std = f05.zscore(ol_seqs)
+    dl_scaled, dl_mean, dl_std = f05.zscore(dl_seqs)
+    sc_ol, _, _, _ = f05.fit_single_multi(ol_scaled, K_OL)
+    sc_dl, _, _, _ = f05.fit_single_multi(dl_scaled, K_DL)
+    ol_argmax = single_chain_argmax(ol_scaled, sc_ol)
+    dl_argmax = single_chain_argmax(dl_scaled, sc_dl)
+    entry, trans, n_obs = conditional_dl_entry_rates(ol_argmax, dl_argmax, K_OL, K_DL)
+    marg_entry = marginal_dl_entry_rate(dl_argmax, K_DL)
+
+    # ---- coupled model + shuffle null ----
+    rng = np.random.default_rng(SEED)
+    n_shuffles = args.n_shuffles
+    warm_ol = {"mu": sc_ol["mu"].copy(), "var": sc_ol["var"].copy()}
+    warm_dl = {"mu": sc_dl["mu"].copy(), "var": sc_dl["var"].copy()}
+    joint_scaled = list(zip(ol_scaled, dl_scaled))
+    uncoupled_model = f06.fit_coupled(joint_scaled, K_OL, K_DL, coupling="uncoupled",
+                                      warm_OL=warm_ol, warm_DL=warm_dl, rng=rng)
+    uncoupled_ll = uncoupled_model["ll"]
+    coupled_model = f06.fit_coupled(joint_scaled, K_OL, K_DL, coupling="coupled",
+                                    warm_OL=warm_ol, warm_DL=warm_dl, rng=rng)
+    observed_gain = coupled_model["ll"] - uncoupled_ll
+    log(f"observed coupling gain (in-sample): {observed_gain:.6f}")
+
+    hyp_null = {h["id"]: np.zeros(n_shuffles) for h in HYPOTHESES}
+    gain_null = np.zeros(n_shuffles)
+    for s in range(n_shuffles):
+        pairs = shuffle_pairings(joint, rng)
+        ol_st = []
+        dl_st = []
+        shuf_joint = []
+        for o, d in pairs:
+            o_arg = single_chain_argmax([_z(o["ol"], ol_mean, ol_std)], sc_ol)[0]
+            d_arg = single_chain_argmax([_z(d["dl"], dl_mean, dl_std)], sc_dl)[0]
+            oa, da = align_bins(o["bin_index"], d["bin_index"], o_arg, d_arg)
+            if oa is None:
+                continue
+            ol_st.append(oa)
+            dl_st.append(da)
+            o_sc = _z(o["ol"], ol_mean, ol_std)
+            d_sc = _z(d["dl"], dl_mean, dl_std)
+            oa_sc, da_sc = align_bins(o["bin_index"], d["bin_index"], o_sc, d_sc)
+            if oa_sc is not None:
+                shuf_joint.append((oa_sc, da_sc))
+        e_null, _, _ = conditional_dl_entry_rates(ol_st, dl_st, K_OL, K_DL)
+        for h in HYPOTHESES:
+            hyp_null[h["id"]][s] = e_null[h["ol_state"], h["dl_state"]]
+        if shuf_joint:
+            m_shuf = f06.fit_coupled(shuf_joint, K_OL, K_DL, coupling="coupled",
+                                     warm_OL=warm_ol, warm_DL=warm_dl, rng=rng)
+            gain_null[s] = m_shuf["ll"] - uncoupled_ll
+        if (s + 1) % 100 == 0:
+            log(f"shuffle {s + 1}/{n_shuffles}")
+
+    hyp_results = []
+    raw_p = []
+    for h in HYPOTHESES:
+        obs = float(entry[h["ol_state"], h["dl_state"]])
+        p = float((hyp_null[h["id"]] >= obs - 1e-12).mean())
+        raw_p.append(p)
+        hyp_results.append({"id": h["id"], "ol_state": h["ol_state"],
+                            "dl_state": h["dl_state"], "observed_rate": _round(obs),
+                            "marginal_rate": _round(marg_entry[h["dl_state"]]),
+                            "shuffle_null_p": _round(p), "n_shuffles": n_shuffles})
+    holm_p = holm(raw_p)
+    for i, h in enumerate(hyp_results):
+        h["holm_adjusted_p"] = _round(holm_p[i])
+
+    for h in hyp_results:
+        h["ci_ol_clustered"], h["ci_dl_clustered"], h["ci_reported"] = \
+            _bootstrap_rate(joint, ol_argmax, dl_argmax, h["ol_state"], h["dl_state"],
+                            K_OL, K_DL, args.n_boot)
+
+    gain_p = float((gain_null >= observed_gain - 1e-12).mean()) if n_shuffles > 0 else None
+    gain_ci = _ci(gain_null) if n_shuffles > 0 else [None, None]
+
+    # ---- outcome prediction (nested folds) ----
+    static = build_static_baseline()
+    feat_names = coupled_state_feature_names(K_OL, K_DL)
+    rep_coupled = _coupled_features_by_fold(joint, folds, K_OL, K_DL,
+                                            ol_mean, ol_std, dl_mean, dl_std,
+                                            prefit_coupled=coupled_model if n_folds <= 1 else None)
+    metrics = _run_outcome_prediction(joint, static, rep_coupled, rep_win_ol, rep_win_dl,
+                                      folds, n_folds, feat_names)
+    diagnostic = _viterbi_diagnostic(joint, rep_win_ol, rep_win_dl, sc_ol, sc_dl,
+                                     ol_mean, ol_std, dl_mean, dl_std, K_OL, K_DL)
+
+    qc_notes = _qc_checks(fold_disjoint, sc_ol, sc_dl, coupled_model, ol_argmax, dl_argmax)
+
+    try:
+        git_commit = __import__("subprocess").check_output(
+            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True, encoding="utf-8",
+            stderr=__import__("subprocess").DEVNULL).strip()
+    except Exception:
+        git_commit = None
+    block = {
+        "meta": {"generated_by": "src/07_evaluate.py", "seed": SEED,
+                  "git_commit": None if args.no_stamp else git_commit,
+                  "generated_at_utc": None if args.no_stamp else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+        "K": {"OL": K_OL, "DL": K_DL},
+        "folds": {"scheme": "leave_one_year_out", "n_years": fold_report["n_years"],
+                  "n_folds": n_folds, "year_groups": fold_report["year_groups"],
+                  "merged": fold_report["merged"], "per_fold": fold_disjoint},
+        "outcome_prediction": {
+            "tasks": {"OL": {"label": "win_offense"}, "DL": {"label": "win_defense"}},
+            "feature_sets": {"static": {"n_features": len(STATIC_OWN) + len(STATIC_OPP),
+                                        "columns": STATIC_OWN + STATIC_OPP},
+                             "coupled_state": {"n_features": len(feat_names),
+                                               "columns": feat_names},
+                             "combined": {"n_features": len(STATIC_OWN) + len(STATIC_OPP) + len(feat_names)}},
+            "window_bins": list(WINDOW_BINS),
+            "metrics": metrics,
+            "diagnostic_whole_rep_viterbi": {"included": True,
+                                             "note": "leaky (whole rep incl. future); not a valid prediction",
+                                             "metrics": diagnostic},
+        },
+        "transition_rates": {
+            "conditional_DL_entry_given_OL": [[_round(entry[z, w]) for w in range(K_DL)]
+                                              for z in range(K_OL)],
+            "marginal_DL_entry": [_round(marg_entry[w]) for w in range(K_DL)],
+            "n_obs_by_ol_state": [_round(n_obs[z]) for z in range(K_OL)],
+            "hypotheses": hyp_results,
+            "null_shuffles": n_shuffles,
+        },
+        "coupled_gain": {
+            "observed_gain_in_sample": _round(observed_gain),
+            "uncoupled_ll": _round(uncoupled_ll),
+            "coupled_ll": _round(coupled_model["ll"]),
+            "null": {"n_shuffles": n_shuffles, "p_value": _round(gain_p),
+                     "null_95_range": [_round(gain_ci[0]), _round(gain_ci[1])]},
+        },
+        "qc_notes": qc_notes,
+    }
+    _merge_numbers(block)
+    _write_report(block)
+    log(f"done elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB")
+
+
+# ----------------------------------------------------------------------------------
+# Outcome-prediction helpers
+# ----------------------------------------------------------------------------------
+def _coupled_features_by_fold(joint, folds, K_OL, K_DL, ol_mean, ol_std, dl_mean, dl_std,
+                            prefit_coupled=None):
+    """Per-rep coupled-state features; refits single-chain + coupled per training fold.
+
+    When prefit_coupled is given (single fold / no held-out year), training = all reps and
+    the already-fitted coupled model (z-scored by the passed scalers) is reused."""
+    clip_by_rep = defaultdict(list)
+    for j in joint:
+        clip_by_rep[j["rep_id"]].append(j)
+    rep_coupled = {}
+    if prefit_coupled is not None:
+        for j in joint:
+            v = coupled_state_features(_z(j["ol"], ol_mean, ol_std), _z(j["dl"], dl_mean, dl_std),
+                                       j["bin_index"], K_OL, K_DL, prefit_coupled)
+            if v is not None:
+                rep_coupled.setdefault(j["rep_id"], []).append(v)
+        for rid, vs in rep_coupled.items():
+            rep_coupled[rid] = np.mean(np.vstack(vs), axis=0)
+        return rep_coupled
+    rng = np.random.default_rng(SEED)
+    for val_ids in folds:
+        val_set = set(val_ids)
+        tr_clips = [j for j in joint if j["rep_id"] not in val_set]
+        if not tr_clips:
+            continue
+        tr_ol = [j["ol"] for j in tr_clips]
+        tr_dl = [j["dl"] for j in tr_clips]
+        ol_sc, om, osd = f05.zscore(tr_ol)
+        dl_sc, dm, dsd = f05.zscore(tr_dl)
+        w_ol, _, _, _ = f05.fit_single_multi(ol_sc, K_OL)
+        w_dl, _, _, _ = f05.fit_single_multi(dl_sc, K_DL)
+        cm = f06.fit_coupled(list(zip(ol_sc, dl_sc)), K_OL, K_DL, coupling="coupled",
+                             warm_OL={"mu": w_ol["mu"].copy(), "var": w_ol["var"].copy()},
+                             warm_DL={"mu": w_dl["mu"].copy(), "var": w_dl["var"].copy()},
+                             rng=rng)
+        for rid in val_ids:
+            per_clip = []
+            for j in clip_by_rep.get(rid, []):
+                v = coupled_state_features(_z(j["ol"], om, osd), _z(j["dl"], dm, dsd),
+                                           j["bin_index"], K_OL, K_DL, cm)
+                if v is not None:
+                    per_clip.append(v)
+            if per_clip:
+                rep_coupled[rid] = np.mean(np.vstack(per_clip), axis=0)
+    return rep_coupled
+
+
+def _run_outcome_prediction(joint, static, rep_coupled, win_ol, win_dl, folds, n_folds, feat_names):
+    metrics = []
+    reps_in_data = sorted({j["rep_id"] for j in joint})
+    fold_of = {}
+    for fi, fl in enumerate(folds):
+        for rid in fl:
+            fold_of[rid] = fi
+    for role in ("OL", "DL"):
+        label_fn = win_ol if role == "OL" else win_dl
+        for fset in ("static", "coupled_state", "combined"):
+            X_rows, y, fo = [], [], []
+            for rid in reps_in_data:
+                lab = label_fn.get(rid)
+                if lab is None:
+                    continue
+                st = static.get(rid)
+                cp = rep_coupled.get(rid)
+                if fset == "static":
+                    v = st["static_ol"] if (role == "OL" and st) else (st["static_dl"] if st else None)
+                elif fset == "coupled_state":
+                    v = cp
+                else:
+                    s = (st["static_ol"] if (role == "OL" and st) else (st["static_dl"] if st else None))
+                    v = None if (s is None or cp is None) else np.concatenate([s, cp])
+                if v is None or np.isnan(v).any():
+                    continue
+                X_rows.append(v)
+                y.append(lab)
+                fo.append(fold_of.get(rid, -1))
+            if len(X_rows) == 0 or len(set(y)) < 2:
+                for mn in ("logistic", "hgb"):
+                    metrics.append({"role": role, "feature_set": fset, "model": mn,
+                                    "roc_auc": None, "brier": None, "log_loss": None,
+                                    "n": len(X_rows), "fold_mode": "not_estimable"})
+                continue
+            X = np.vstack(X_rows)
+            y = np.asarray(y)
+            fo = np.asarray(fo)
+            for mn in ("logistic", "hgb"):
+                if n_folds <= 1:
+                    proba, _ = _fit_predict(X, y, X, mn)
+                    auc, brier, ll = _metrics(y, proba)
+                    metrics.append({"role": role, "feature_set": fset, "model": mn,
+                                    "roc_auc": _round(auc), "brier": _round(brier),
+                                    "log_loss": _round(ll), "n": int(len(y)),
+                                    "fold_mode": "in_sample_single_fold"})
+                else:
+                    preds = np.empty(len(y))
+                    for fi in range(n_folds):
+                        tr = fo != fi
+                        va = fo == fi
+                        if not va.any() or len(set(y[tr])) < 2:
+                            preds[va] = np.nan
+                            continue
+                        proba, _ = _fit_predict(X[tr], y[tr], X[va], mn)
+                        preds[va] = proba
+                    ok = ~np.isnan(preds)
+                    auc, brier, ll = _metrics(y[ok], preds[ok])
+                    metrics.append({"role": role, "feature_set": fset, "model": mn,
+                                    "roc_auc": _round(auc), "brier": _round(brier),
+                                    "log_loss": _round(ll), "n": int(ok.sum()),
+                                    "fold_mode": "leave_one_year_out"})
+    return metrics
+
+
+def _viterbi_diagnostic(joint, win_ol, win_dl, sc_ol, sc_dl, ol_mean, ol_std, dl_mean, dl_std,
+                        K_OL, K_DL):
+    metrics = []
+    for role in ("OL", "DL"):
+        label_fn = win_ol if role == "OL" else win_dl
+        per_rep = defaultdict(list)
+        for j in joint:
+            v = whole_rep_viterbi_features(_z(j["ol"], ol_mean, ol_std),
+                                           _z(j["dl"], dl_mean, dl_std),
+                                           j["bin_index"], K_OL, K_DL, sc_ol, sc_dl)
+            if v is not None:
+                per_rep[j["rep_id"]].append(v)
+        feats = {rid: np.mean(np.vstack(vs), axis=0) for rid, vs in per_rep.items() if vs}
+        X_rows, y = [], []
+        for rid, v in feats.items():
+            lab = label_fn.get(rid)
+            if lab is None:
+                continue
+            X_rows.append(v)
+            y.append(lab)
+        if len(X_rows) == 0 or len(set(y)) < 2:
+            metrics.append({"role": role, "model": "logistic", "roc_auc": None,
+                            "brier": None, "log_loss": None, "n": len(X_rows)})
+            continue
+        X = np.vstack(X_rows)
+        y = np.asarray(y)
+        for mn in ("logistic", "hgb"):
+            proba, _ = _fit_predict(X, y, X, mn)
+            auc, brier, ll = _metrics(y, proba)
+            metrics.append({"role": role, "model": mn, "roc_auc": _round(auc),
+                            "brier": _round(brier), "log_loss": _round(ll), "n": int(len(y))})
+    return metrics
+
+
+# ----------------------------------------------------------------------------------
+# Bootstrap + QC
+# ----------------------------------------------------------------------------------
+def _bootstrap_rate(joint, ol_argmax, dl_argmax, z_hyp, w_hyp, K_OL, K_DL, n_boot):
+    ol_pid = [j["player_id_ol"] for j in joint]
+    dl_pid = [j["player_id_dl"] for j in joint]
+    rng = np.random.default_rng(SEED)
+
+    def _compute(idx):
+        e, _, _ = conditional_dl_entry_rates([ol_argmax[i] for i in idx],
+                                             [dl_argmax[i] for i in idx], K_OL, K_DL)
+        return e[z_hyp, w_hyp]
+
+    def _cluster_boot(pids):
+        clusters = defaultdict(list)
+        for i, p in enumerate(pids):
+            clusters[p if p is not None else f"__missing_{i}"].append(i)
+        keys = list(clusters.keys())
+        vals = np.zeros(n_boot)
+        for b in range(n_boot):
+            idx = [i for k in rng.choice(len(keys), size=len(keys), replace=True)
+                   for i in clusters[keys[k]]]
+            vals[b] = _compute(idx) if idx else np.nan
+        return vals
+
+    ol_ci = _ci(_cluster_boot(ol_pid))
+    dl_ci = _ci(_cluster_boot(dl_pid))
+    wider = ol_ci if (ol_ci[1] - ol_ci[0]) >= (dl_ci[1] - dl_ci[0]) else dl_ci
+    return [_round(ol_ci[0]), _round(ol_ci[1])], [_round(dl_ci[0]), _round(dl_ci[1])], \
+           [_round(wider[0]), _round(wider[1])]
+
+
+def _ci(vals):
+    v = np.asarray(vals, dtype=np.float64)
+    v = v[np.isfinite(v)]
+    if v.size == 0:
+        return (np.nan, np.nan)
+    lo, hi = np.percentile(v, [2.5, 97.5])
+    return (float(lo), float(hi))
+
+
+def _qc_checks(fold_disjoint, sc_ol, sc_dl, coupled_model, ol_argmax, dl_argmax):
+    notes = []
+    for i, fd in enumerate(fold_disjoint):
+        notes.append(f"fold {i}: n_train={fd['n_train_reps']} n_val={fd['n_val_reps']} "
+                     f"disjoint_ol={fd['player_disjoint_ol']} disjoint_dl={fd['player_disjoint_dl']}")
+    for name, model in (("OL single-chain", sc_ol), ("DL single-chain", sc_dl)):
+        fin = bool(np.isfinite(model["mu"]).all() and np.isfinite(model["var"]).all()
+                   and np.isfinite(model["T"]).all())
+        rowsum = float(np.abs(model["T"].sum(axis=1) - 1.0).max())
+        notes.append(f"{name}: finite={fin}; transition row-sum max dev={rowsum:.2e}")
+    for name in ("T_OL", "T_DL"):
+        T = coupled_model[name]
+        rowsum = float(np.abs(T.sum(axis=-1) - 1.0).max())
+        notes.append(f"coupled {name}: finite={bool(np.isfinite(T).all())}; "
+                     f"row-sum max dev={rowsum:.2e}")
+    for role, argmax, K in (("OL", ol_argmax, sc_ol["mu"].shape[0]),
+                            ("DL", dl_argmax, sc_dl["mu"].shape[0])):
+        lab = np.concatenate(argmax) if argmax else np.array([], dtype=int)
+        shares = [float((lab == k).mean()) if lab.size else 0.0 for k in range(K)]
+        notes.append(f"{role} state shares: {[_round(s) for s in shares]}")
+    return notes
+
+
+def _merge_numbers(block):
+    num_path = OUT / "numbers.json"
+    existing = {}
+    if num_path.exists():
+        try:
+            existing = json.loads(num_path.read_text(encoding="utf-8"))
+        except Exception:
+            existing = {}
+    if not isinstance(existing, dict):
+        existing = {}
+    new_obj = dict(existing)
+    new_obj["evaluate"] = block
+    num_path.parent.mkdir(parents=True, exist_ok=True)
+    num_path.write_text(json.dumps(new_obj, indent=1, allow_nan=False) + "\n",
+                        encoding="utf-8", newline="\n")
+    log(f"wrote {num_path}")
+
+
+def _write_report(block):
+    rep_path = OUT / "evaluation.md"
+    lines = ["# Step 5 evaluation — Shrine Bowl (coupled-HMM)", "",
+             f"- generated_by: {block['meta']['generated_by']}",
+             f"- seed: {block['meta']['seed']}",
+             f"- K: OL={block['K']['OL']}, DL={block['K']['DL']} (forced by Conor)",
+             f"- folds: {block['folds']['n_folds']} fold(s) over {block['folds']['n_years']} year(s)"
+             f" (merged: {block['folds']['merged']})",
+             f"- window: bins {block['outcome_prediction']['window_bins']} (contact .. +0.4 s)", "",
+             "## Outcome prediction (no-leakage forward-filtered features)", "",
+             "| role | feature set | model | ROC-AUC | Brier | log-loss | n | fold mode |",
+             "|---|---|---|---|---|---|---|---|"]
+    for m in block["outcome_prediction"]["metrics"]:
+        lines.append(f"| {m['role']} | {m['feature_set']} | {m['model']} | {m['roc_auc']} "
+                     f"| {m['brier']} | {m['log_loss']} | {m['n']} | {m['fold_mode']} |")
+    lines += ["", "## Transition hypotheses (pre-registered in hypotheses.md)", "",
+              "| id | OL state | DL state | observed | marginal | p (shuffle) | Holm p | CI (wider) |",
+              "|---|---|---|---|---|---|---|---|"]
+    for h in block["transition_rates"]["hypotheses"]:
+        lines.append(f"| {h['id']} | {h['ol_state']} | {h['dl_state']} | {h['observed_rate']} "
+                     f"| {h['marginal_rate']} | {h['shuffle_null_p']} | {h['holm_adjusted_p']} "
+                     f"| {h['ci_reported']} |")
+    cg = block["coupled_gain"]
+    lines += ["", "## Coupled-vs-uncoupled log-likelihood gain", "",
+              f"- observed gain (in-sample): {cg['observed_gain_in_sample']}",
+              f"- null (rep-level pairing shuffle, n={cg['null']['n_shuffles']}): "
+              f"p={cg['null']['p_value']}, null 95% range {cg['null']['null_95_range']}", "",
+              "## QC notes", ""]
+    for n in block["qc_notes"]:
+        lines.append(f"- {n}")
+    lines.append("")
+    rep_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    log(f"wrote {rep_path}")
+
+
+if __name__ == "__main__":
+    main()

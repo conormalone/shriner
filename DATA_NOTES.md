@@ -544,3 +544,30 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   NOTE: the full 93-test suite's data-pipeline tests (loading the 100 MB+ canonical parquet) exceed
   the exec environment's ~1.4 GB memory budget on the Pi and are OOM-killed; they do not touch 05/06
   and are unchanged by this commit.
+
+## D44 — Phase 5 (step 5) evaluation (`07_evaluate.py`, `hypotheses.md`) — 2026-12-26, PM
+
+- **Scope:** TASK.md step 5. Pre-registered `hypotheses.md` (3 transition hypotheses, committed
+  before the run) + `PHASE5_SPEC.md` (PM decisions D44.1–D44.13) + `src/07_evaluate.py` +
+  `notebooks/07_step5_evaluation.ipynb` + `TestPhase5` (11 tests).
+- **Spec-silent rulings (recorded, not re-derived):**
+  - D44.1 K is forced (OL=3, DL=4, Conor D41); no K re-selection in step 5.
+  - D44.2 prediction unit = (rep, role); two binary tasks (`win_offense`, `win_defense`); clips
+    averaged to rep level (same rule as the Q1 baseline).
+  - D44.3 static baseline = Q1 n3d contact-time (time_bin 0) own (7) + opponent (6) features.
+  - D44.4 coupled-state features = forward-filtered (no backward pass) marginal posteriors:
+    mean occupancy + posterior at window end + filtered-argmax off-diagonal transition counts
+    (32 features for OL=3/DL=4).
+  - D44.8 folds = leave-one-year-out with player-recurrence year merging (union-find); one year
+    -> one fold -> in-sample/descriptive (D12).
+  - D44.10 null = rep-level pairing shuffle (OL paired with a DIFFERENT rep's DL, same period+year,
+    aligned at contact, >=500 deterministic shuffles); no frame-level permutation.
+  - D44.12 player-clustered bootstrap on the hypothesis rates (wider of OL-/DL-clustered);
+    D44.13 Holm across the 3 hypotheses.
+- **Pi run (1 year, in-sample/descriptive):** 114 joint clip-sequences, 1 fold (no held-out year);
+  OL n=54 labelled, DL n=52 labelled. Coupled-state features beat the static baseline in-sample for
+  both roles (logistic: OL AUC 0.934 vs 0.786; DL 0.900 vs 0.738); combined highest (in-sample).
+  Observed coupled-vs-uncoupled gain +0.0124 nats/obs in-sample. H1 direction (tight set -> violent
+  counter) observed 0.090 vs marginal 0.260 -- i.e. LESS likely, a null result for H1 (full
+  500-shuffle p in `numbers.json["evaluate"]`). All results in-sample; the out-of-sample claim
+  belongs to Conor's multi-year laptop run.

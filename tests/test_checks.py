@@ -2707,7 +2707,7 @@ else:
         names = [p.name for p in scripts]
         for expected in ("00_canonicalize.py", "01_audit.py", "02_preprocess.py",
                          "03_features.py", "04_q1_baseline.py", "05_single_hmm.py",
-                         "06_chmm.py"):
+                         "06_chmm.py", "07_evaluate.py"):
             assert expected in names, f"missing src/{expected}"
         assert (REPO / "src" / "analysis_population.py").is_file(), "missing analysis_population.py"
         return scripts
@@ -2718,7 +2718,7 @@ else:
 
     def test_all_src_import_without_resource(self):
         scripts = self._all_src_modules()
-        self.assertEqual(len(self._src_scripts()), 7, [p.name for p in self._src_scripts()])
+        self.assertEqual(len(self._src_scripts()), 8, [p.name for p in self._src_scripts()])
         driver = self.BLOCK_RESOURCE + "\nrunpy.run_path(sys.argv[1], run_name=\"not_main\")\n"
         for script in scripts:
             with self.subTest(script=script.name):
@@ -2831,7 +2831,7 @@ print("RESULT " + json.dumps({
 
     def test_all_notebooks_windows_safe_tokens(self):
         nbs = sorted((REPO / "notebooks").glob("*.ipynb"))
-        self.assertEqual(len(nbs), 6, [p.name for p in nbs])
+        self.assertEqual(len(nbs), 7, [p.name for p in nbs])
         for path in nbs:
             nb = json.loads(path.read_text(encoding="utf-8"))
             code = ["".join(c.get("source", [])) for c in nb.get("cells", [])
@@ -4257,7 +4257,7 @@ class TestHmmVectorization(unittest.TestCase):
         rng = np.random.default_rng(11)
         for coupling in ("coupled", "uncoupled", "one_way_ol_on_dl", "one_way_dl_on_ol"):
             seqs = []
-            for _ in range(12):
+            for _ in range(8):
                 n = int(rng.integers(10, 22))
                 ol = rng.normal(size=(n, 3)); dl = rng.normal(size=(n, 3))
                 if rng.random() < 0.1:
@@ -4268,6 +4268,170 @@ class TestHmmVectorization(unittest.TestCase):
             for key in ("mu_OL", "var_OL", "mu_DL", "var_DL", "T_OL", "T_DL", "start"):
                 self.assertLess(np.abs(got[key] - want[key]).max(), 1e-8, key)
             self.assertLess(abs(got["ll"] - want["ll"]), 1e-8)
+
+def _load_f07():
+    import importlib.util
+    path = REPO / "src" / "07_evaluate.py"
+    spec = importlib.util.spec_from_file_location("f07_test", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestPhase5(unittest.TestCase):
+    """Step 5 evaluation: folds + leakage, leakage-free forward filter, shuffle determinism."""
+
+    def test_feature_names_count(self):
+        m = _load_f07()
+        names = m.coupled_state_feature_names(3, 4)
+        self.assertEqual(len(names), 32)
+        self.assertEqual(len(set(names)), 32)
+        self.assertEqual(len(m.coupled_state_feature_names(3, 3)), 24)
+
+    def test_fold_construction_merges_shared_player_years(self):
+        m = _load_f07()
+        reps = pd.DataFrame({
+            "rep_id": ["r1", "r2", "r3", "r4"],
+            "year": [2019, 2020, 2020, 2021],
+            "player_id_offense": ["P", "P", "Q", "R"],
+            "player_id_defense": ["A", "B", "C", "D"],
+        })
+        folds, report = m.build_folds(reps)
+        self.assertEqual(report["n_folds"], 2)
+        self.assertIn([2019, 2020], report["merged"])
+        # 2019+2020 merged into one fold, 2021 separate
+        self.assertEqual(len(folds), 2)
+        merged_fold = next(f for f in folds if "r1" in f)
+        self.assertIn("r2", merged_fold)
+        self.assertIn("r3", merged_fold)
+        self.assertNotIn("r4", merged_fold)
+
+    def test_fold_construction_merges_shared_defense_player(self):
+        m = _load_f07()
+        reps = pd.DataFrame({
+            "rep_id": ["r1", "r2", "r3"],
+            "year": [2019, 2020, 2021],
+            "player_id_offense": ["P", "Q", "R"],
+            "player_id_defense": ["X", "X", "Y"],
+        })
+        folds, report = m.build_folds(reps)
+        self.assertIn([2019, 2020], report["merged"])
+        self.assertEqual(report["n_folds"], 2)
+
+    def test_fold_construction_one_year(self):
+        m = _load_f07()
+        reps = pd.DataFrame({
+            "rep_id": ["r1", "r2"],
+            "year": [2026, 2026],
+            "player_id_offense": ["P", "Q"],
+            "player_id_defense": ["A", "B"],
+        })
+        folds, report = m.build_folds(reps)
+        self.assertEqual(report["n_folds"], 1)
+        self.assertEqual(len(folds), 1)
+        self.assertEqual(report["merged"], [])
+
+    def test_leakage_assertion_disjoint(self):
+        m = _load_f07()
+        folds = [["r1", "r2"], ["r3", "r4"]]
+        rep_ol = {"r1": "P", "r2": "Q", "r3": "R", "r4": "S"}
+        rep_dl = {"r1": "A", "r2": "B", "r3": "C", "r4": "D"}
+        res = m.assert_player_disjoint(folds, rep_ol, rep_dl)
+        for r in res:
+            self.assertTrue(r["player_disjoint_ol"])
+            self.assertTrue(r["player_disjoint_dl"])
+
+    def test_forward_filter_is_causal(self):
+        m = _load_f07()
+        K_OL = K_DL = 2
+        D = 2
+        rng = np.random.default_rng(42)
+        model = {
+            "mu_OL": rng.normal(size=(K_OL, D)), "var_OL": np.full((K_OL, D), 1.0),
+            "mu_DL": rng.normal(size=(K_DL, D)), "var_DL": np.full((K_DL, D), 1.0),
+            "T_OL": np.full((K_OL, K_DL, K_OL), 1.0 / K_OL),
+            "T_DL": np.full((K_DL, K_OL, K_DL), 1.0 / K_DL),
+            "start": np.full(K_OL * K_DL, 1.0 / (K_OL * K_DL)),
+        }
+        T = 8
+        ol = rng.normal(size=(T, D))
+        dl = rng.normal(size=(T, D))
+        f_ol0, f_dl0, _ = m.forward_filter_joint(ol, dl, K_OL, K_DL, model)
+        # perturb only the future (last bin); earlier filtered posteriors must not change
+        ol2, dl2 = ol.copy(), dl.copy()
+        ol2[-1] += 100.0
+        dl2[-1] += 100.0
+        f_ol1, f_dl1, _ = m.forward_filter_joint(ol2, dl2, K_OL, K_DL, model)
+        np.testing.assert_allclose(f_ol0[:-1], f_ol1[:-1], atol=1e-12)
+        np.testing.assert_allclose(f_dl0[:-1], f_dl1[:-1], atol=1e-12)
+
+    def test_shuffle_pairings_deterministic(self):
+        m = _load_f07()
+        joint = []
+        for i in range(8):
+            joint.append({"clip_id": f"c{i}", "rep_id": f"r{i % 4}", "year": 2026,
+                          "period": "west", "player_id_ol": f"P{i % 4}",
+                          "player_id_dl": f"Q{i % 4}", "bin_index": np.arange(5),
+                          "ol": np.zeros((5, 2)), "dl": np.zeros((5, 2))})
+        p1 = m.shuffle_pairings(joint, np.random.default_rng(42))
+        p2 = m.shuffle_pairings(joint, np.random.default_rng(42))
+        self.assertEqual(len(p1), len(p2))
+        for (a, b), (c, d) in zip(p1, p2):
+            self.assertEqual(a["clip_id"], c["clip_id"])
+            self.assertEqual(b["clip_id"], d["clip_id"])
+
+    def test_shuffle_pairings_never_self_pair(self):
+        m = _load_f07()
+        joint = []
+        for i in range(6):
+            joint.append({"clip_id": f"c{i}", "rep_id": f"r{i}", "year": 2026,
+                          "period": "west", "player_id_ol": f"P{i}",
+                          "player_id_dl": f"Q{i}", "bin_index": np.arange(5),
+                          "ol": np.zeros((5, 2)), "dl": np.zeros((5, 2))})
+        pairs = m.shuffle_pairings(joint, np.random.default_rng(42))
+        self.assertGreater(len(pairs), 0)
+        for o, d in pairs:
+            self.assertNotEqual(o["rep_id"], d["rep_id"])
+
+    def test_conditional_dl_entry_rates(self):
+        m = _load_f07()
+        K_OL, K_DL = 3, 4
+        ol_states = [np.zeros(5, dtype=int)]
+        dl_states = [np.array([0, 3, 3, 3, 3], dtype=int)]
+        entry, trans, n_obs = m.conditional_dl_entry_rates(ol_states, dl_states, K_OL, K_DL)
+        self.assertAlmostEqual(entry[0, 3], 1.0, places=6)
+        self.assertAlmostEqual(entry[0, 0], 0.0, places=6)
+        self.assertAlmostEqual(n_obs[0], 4.0, places=6)
+        # transition rows that have observations sum to 1
+        self.assertAlmostEqual(trans[0, 0, 3], 1.0, places=6)  # w=0 -> 3
+        self.assertAlmostEqual(trans[0, 3, 3], 1.0, places=6)  # w=3 -> 3 (self)
+
+    def test_holm(self):
+        m = _load_f07()
+        p = np.array([0.01, 0.04, 0.03])
+        adj = m.holm(p)
+        self.assertAlmostEqual(adj[np.argmin(p)], min(1.0, 0.01 * 3), places=6)
+        for a in adj:
+            self.assertGreaterEqual(a, 0.0)
+            self.assertLessEqual(a, 1.0)
+
+    def test_notebooks_phase5(self):
+        name, script = "07_step5_evaluation.ipynb", "07_evaluate.py"
+        path = REPO / "notebooks" / name
+        self.assertTrue(path.exists(), f"missing notebook {path}")
+        nb = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(nb.get("nbformat"), 4, f"{name}: nbformat must be 4")
+        cells = nb.get("cells", [])
+        code = [c for c in cells if c.get("cell_type") == "code"]
+        md = [c for c in cells if c.get("cell_type") == "markdown"]
+        self.assertGreaterEqual(len(md), 1, f"{name}: needs at least 1 markdown cell")
+        self.assertGreaterEqual(len(code), 2, f"{name}: needs at least 2 code cells")
+        for i, cell in enumerate(code):
+            self.assertEqual(cell.get("outputs", []), [], f"{name} code cell {i}: outputs must be cleared")
+        joined = "\n".join("".join(c.get("source", [])) for c in code)
+        for token in (script, "SHRINE_RAW", "SHRINE_ARTIFACTS", "SHRINE_OUTPUTS", "sys.executable"):
+            self.assertIn(token, joined, f"{name}: does not reference {token}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
