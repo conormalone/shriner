@@ -581,3 +581,15 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   one fold per year (5 folds); the genuine-recurrence union-find merge is kept (testable via
   `build_folds(..., cross_year_identity=True)`) and never fires on jersey collisions. Added
   `TestPhase5FoldScoping` (4 tests). See STATE.md D45.
+
+## D46 — Phase 5 evaluation: degenerate held-out folds skipped, not a crash (2026-12-27, PM)
+
+- **Bug:** after D45 (5 held-out-year folds), Conor's 07 re-run crashed on the Brier loss with
+  a "0 sample" error — a held-out year with 0 (or single-class) labelled reps for OL/DL made
+  `brier_score_loss`/`log_loss` raise on the empty/single-class pooled fold.
+- **Fix (no methodology change):** skip degenerate folds (0 samples / single-class held-out /
+  single-class train), record each as `None` with a note in
+  `numbers.json["evaluate"]["folds"]["outcome_prediction_skips"]`, pool over non-degenerate
+  folds only. `_metrics` returns `None` for empty/single-class instead of raising.
+- **Tests:** `TestPhase5DegenerateFolds` (3); Phase5 + FoldScoping + static-guard subset green
+  (21 tests). seed=42.

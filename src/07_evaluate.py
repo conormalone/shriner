@@ -541,12 +541,32 @@ def _fit_predict(Xtr, ytr, Xva, model_name):
 
 
 def _metrics(y, p):
+    """(roc_auc, brier, log_loss); None where undefined (0 samples or a single outcome class).
+
+    A degenerate fold (no samples, or a single outcome class) is reported as None instead of
+    raising, per TASK.md step 5's "never fail arbitrarily" rule: a thin/empty fold is honest
+    reporting, not a crash (sklearn raises "0 sample(s)" on empty input and "only one label" in
+    log_loss on a single class)."""
     from sklearn.metrics import roc_auc_score, brier_score_loss, log_loss
+    y = np.asarray(y)
+    p = np.asarray(p)
+    if y.size == 0:
+        return None, None, None          # fold_degenerate (0 samples)
+    if len(set(y.tolist())) < 2:
+        return None, None, None          # single_class
     try:
         auc = float(roc_auc_score(y, p))
-    except ValueError:
+    except (ValueError, TypeError):
         auc = None
-    return auc, float(brier_score_loss(y, p)), float(log_loss(y, p))
+    try:
+        brier = float(brier_score_loss(y, p))
+    except (ValueError, TypeError):
+        brier = None
+    try:
+        ll = float(log_loss(y, p))
+    except (ValueError, TypeError):
+        ll = None
+    return auc, brier, ll
 
 
 # ----------------------------------------------------------------------------------
@@ -683,8 +703,8 @@ def main():
     rep_coupled = _coupled_features_by_fold(joint, folds, K_OL, K_DL,
                                             ol_mean, ol_std, dl_mean, dl_std,
                                             prefit_coupled=coupled_model if n_folds <= 1 else None)
-    metrics = _run_outcome_prediction(joint, static, rep_coupled, rep_win_ol, rep_win_dl,
-                                      folds, n_folds, feat_names)
+    metrics, fold_skips = _run_outcome_prediction(joint, static, rep_coupled, rep_win_ol,
+                                                  rep_win_dl, folds, n_folds, feat_names)
     diagnostic = _viterbi_diagnostic(joint, rep_win_ol, rep_win_dl, sc_ol, sc_dl,
                                      ol_mean, ol_std, dl_mean, dl_std, K_OL, K_DL)
 
@@ -704,6 +724,7 @@ def main():
         "folds": {"scheme": "leave_one_year_out", "n_years": fold_report["n_years"],
                   "n_folds": n_folds, "year_groups": fold_report["year_groups"],
                   "merged": fold_report["merged"], "per_fold": fold_disjoint,
+                  "outcome_prediction_skips": fold_skips,
                   "identity": fold_report["identity"],
                   "identity_note": "player_id is {team}_{side}_{jersey} (omits the year); jersey "
                                    "numbers repeat between years (README), so identity is year-scoped "
@@ -794,7 +815,14 @@ def _coupled_features_by_fold(joint, folds, K_OL, K_DL, ol_mean, ol_std, dl_mean
 
 
 def _run_outcome_prediction(joint, static, rep_coupled, win_ol, win_dl, folds, n_folds, feat_names):
+    """Nested leave-one-year-out outcome prediction; degenerate folds are skipped, never a crash.
+
+    A held-out fold with 0 labelled samples, a single outcome class in the held-out set, or a
+    single class in the training set is DEGENERATE: it is recorded in `fold_skips` (role x
+    feature_set x fold, with the reason) and excluded from the pooled out-of-fold metric, per
+    TASK.md step 5's "never fail arbitrarily" rule. Returns (metrics, fold_skips)."""
     metrics = []
+    fold_skips = []
     reps_in_data = sorted({j["rep_id"] for j in joint})
     fold_of = {}
     for fi, fl in enumerate(folds):
@@ -831,6 +859,25 @@ def _run_outcome_prediction(joint, static, rep_coupled, win_ol, win_dl, folds, n
             X = np.vstack(X_rows)
             y = np.asarray(y)
             fo = np.asarray(fo)
+            fold_status = []   # (fi, n_val, reason, note); degenerate = skipped, not a crash
+            if n_folds > 1:
+                for fi in range(n_folds):
+                    tr = fo != fi
+                    va = fo == fi
+                    n_val = int(va.sum())
+                    if n_val == 0:
+                        fold_status.append((fi, 0, "fold_degenerate", "0 held-out samples"))
+                    elif len(set(y[tr])) < 2:
+                        fold_status.append((fi, n_val, "fold_degenerate", "training set single class"))
+                    elif len(set(y[va])) < 2:
+                        fold_status.append((fi, n_val, "single_class", "held-out set single class"))
+                    else:
+                        fold_status.append((fi, n_val, "ok", ""))
+                for fi, n_val, reason, note in fold_status:
+                    if reason != "ok":
+                        fold_skips.append({"role": role, "feature_set": fset,
+                                           "fold": fi, "reason": reason, "note": note,
+                                           "n_val": n_val})
             for mn in ("logistic", "hgb"):
                 if n_folds <= 1:
                     proba, _ = _fit_predict(X, y, X, mn)
@@ -840,22 +887,26 @@ def _run_outcome_prediction(joint, static, rep_coupled, win_ol, win_dl, folds, n
                                     "log_loss": _round(ll), "n": int(len(y)),
                                     "fold_mode": "in_sample_single_fold"})
                 else:
-                    preds = np.empty(len(y))
-                    for fi in range(n_folds):
+                    preds = np.full(len(y), np.nan)
+                    for fi, _n_val, reason, _note in fold_status:
+                        if reason != "ok":
+                            continue
                         tr = fo != fi
                         va = fo == fi
-                        if not va.any() or len(set(y[tr])) < 2:
-                            preds[va] = np.nan
-                            continue
                         proba, _ = _fit_predict(X[tr], y[tr], X[va], mn)
                         preds[va] = proba
                     ok = ~np.isnan(preds)
+                    if int(ok.sum()) == 0:
+                        metrics.append({"role": role, "feature_set": fset, "model": mn,
+                                        "roc_auc": None, "brier": None, "log_loss": None,
+                                        "n": 0, "fold_mode": "all_folds_degenerate"})
+                        continue
                     auc, brier, ll = _metrics(y[ok], preds[ok])
                     metrics.append({"role": role, "feature_set": fset, "model": mn,
                                     "roc_auc": _round(auc), "brier": _round(brier),
                                     "log_loss": _round(ll), "n": int(ok.sum()),
                                     "fold_mode": "leave_one_year_out"})
-    return metrics
+    return metrics, fold_skips
 
 
 def _viterbi_diagnostic(joint, win_ol, win_dl, sc_ol, sc_dl, ol_mean, ol_std, dl_mean, dl_std,

@@ -4518,5 +4518,70 @@ class TestPhase5FoldScoping(unittest.TestCase):
             self.assertTrue(r["player_disjoint_dl"])
 
 
+class TestPhase5DegenerateFolds(unittest.TestCase):
+    """Regression (D46): a degenerate held-out year (0 labelled reps for a role, or a single
+    outcome class) must not crash the Brier/log-loss/AUC computation — it is skipped and
+    recorded as None, per TASK.md step 5's "never fail arbitrarily" rule."""
+
+    @staticmethod
+    def _mk_inputs():
+        """5 years x 4 reps. OL labels absent in 2022 and balanced 0/1 in 2023..2026;
+        DL labels balanced 0/1 everywhere. Valid static (3-d) + coupled (4-d) features."""
+        m = _load_f07()
+        rng = np.random.default_rng(42)
+        joint, static, rep_coupled, win_ol, win_dl, folds = [], {}, {}, {}, {}, []
+        rid = 0
+        for year in (2022, 2023, 2024, 2025, 2026):
+            fold = []
+            for k in range(4):
+                r = f"r{rid}"
+                rid += 1
+                joint.append({"rep_id": r})
+                fold.append(r)
+                static[r] = {"static_ol": rng.normal(size=3), "static_dl": rng.normal(size=3)}
+                rep_coupled[r] = rng.normal(size=4)
+                if year != 2022:
+                    win_ol[r] = float(k % 2)
+                win_dl[r] = float(k % 2)
+            folds.append(fold)
+        return m, joint, static, rep_coupled, win_ol, win_dl, folds
+
+    def test_zero_labelled_year_does_not_crash(self):
+        m, joint, static, rep_coupled, win_ol, win_dl, folds = self._mk_inputs()
+        metrics, skips = m._run_outcome_prediction(
+            joint, static, rep_coupled, win_ol, win_dl, folds, len(folds), [])
+        ol_static = [s for s in skips if s["role"] == "OL" and s["feature_set"] == "static"]
+        self.assertTrue(
+            any(s["fold"] == 0 and s["reason"] == "fold_degenerate" and s["n_val"] == 0
+                and s["note"] == "0 held-out samples" for s in ol_static),
+            f"expected fold 0 degenerate for OL/static, got {ol_static}")
+        row = next(x for x in metrics if x["role"] == "OL" and x["feature_set"] == "static"
+                   and x["model"] == "logistic")
+        self.assertIsNotNone(row["roc_auc"])
+        self.assertIsNotNone(row["brier"])
+        self.assertEqual(row["n"], 16)  # 4 labelled OL reps/year x 4 non-degenerate years
+
+    def test_single_class_fold_is_skipped_not_crash(self):
+        m, joint, static, rep_coupled, win_ol, win_dl, folds = self._mk_inputs()
+        for r in folds[0]:          # 2022 OL: all wins -> single outcome class
+            win_ol[r] = 1.0
+        metrics, skips = m._run_outcome_prediction(
+            joint, static, rep_coupled, win_ol, win_dl, folds, len(folds), [])
+        ol_static = [s for s in skips if s["role"] == "OL" and s["feature_set"] == "static"]
+        self.assertTrue(
+            any(s["fold"] == 0 and s["reason"] == "single_class" and s["n_val"] == 4
+                for s in ol_static))
+        row = next(x for x in metrics if x["role"] == "OL" and x["feature_set"] == "static"
+                   and x["model"] == "logistic")
+        self.assertIsNotNone(row["roc_auc"])
+        self.assertEqual(row["n"], 16)
+
+    def test_metrics_empty_and_single_class_return_none(self):
+        m = _load_f07()
+        self.assertEqual(m._metrics(np.array([]), np.array([])), (None, None, None))
+        self.assertEqual(m._metrics(np.array([0.0, 0.0]), np.array([0.1, 0.9])),
+                         (None, None, None))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

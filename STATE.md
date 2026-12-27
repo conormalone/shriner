@@ -1,6 +1,6 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-26 (PM, D44: Phase 5 step-5 evaluation built + Pi smoke run)
+Last updated: 2026-12-27 (PM, D46: Phase 5 evaluation survives degenerate held-out folds)
 
 ## Phase
 
@@ -348,3 +348,20 @@ cycle — see "Analysis population facts" below for the current numbers.**
 - **For Conor's laptop re-run:** `07` should now report `n_folds=5`,
   `year_groups=[[2022],[2023],[2024],[2025],[2026]]`, `merged=[]`, and per-fold
   `fold_mode="leave_one_year_out"` with non-empty train.
+
+## D46 — Phase 5 evaluation: degenerate held-out folds are skipped, never a crash (2026-12-27, PM)
+
+- **Bug (Conor's 5-year re-run):** with 5 held-out-year folds, some year has too few (or zero)
+  labelled reps for a role (OL ~190 / DL ~174 labelled across all years), so the out-of-fold
+  pooled set for a role x feature_set was empty or single-class, and `brier_score_loss` /
+  `log_loss` raised `ValueError: Found array with 0 sample(s)` (Brier on empty input).
+- **Fix (no methodology change):** `_metrics` returns `None` for a 0-sample or single-class fold
+  instead of raising; `_run_outcome_prediction` classifies each held-out fold `ok` /
+  `fold_degenerate` (0 samples, or single-class train) / `single_class` (single-class val),
+  skips the degenerate ones, pools only the non-degenerate folds, and records every skip
+  (role x feature_set x fold + reason + note + n_val) in
+  `numbers.json["evaluate"]["folds"]["outcome_prediction_skips"]`. Also `np.empty` ->
+  `np.full(nan)` so unassigned folds are honest NaN, never garbage.
+- **Tests:** new `TestPhase5DegenerateFolds` (3 tests: 0-labelled year, single-class year,
+  `_metrics` empty/single-class). Green: TestPhase5 (11) + TestPhase5FoldScoping (4) +
+  TestPhase5DegenerateFolds (3) + TestNoHardcodedCardinality (3) = 21 tests. seed=42.
