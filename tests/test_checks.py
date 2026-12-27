@@ -2707,7 +2707,7 @@ else:
         names = [p.name for p in scripts]
         for expected in ("00_canonicalize.py", "01_audit.py", "02_preprocess.py",
                          "03_features.py", "04_q1_baseline.py", "05_single_hmm.py",
-                         "06_chmm.py", "07_evaluate.py"):
+                         "06_chmm.py", "07_evaluate.py", "09_build_submission.py"):
             assert expected in names, f"missing src/{expected}"
         assert (REPO / "src" / "analysis_population.py").is_file(), "missing analysis_population.py"
         return scripts
@@ -2718,7 +2718,7 @@ else:
 
     def test_all_src_import_without_resource(self):
         scripts = self._all_src_modules()
-        self.assertEqual(len(self._src_scripts()), 8, [p.name for p in self._src_scripts()])
+        self.assertEqual(len(self._src_scripts()), 9, [p.name for p in self._src_scripts()])
         driver = self.BLOCK_RESOURCE + "\nrunpy.run_path(sys.argv[1], run_name=\"not_main\")\n"
         for script in scripts:
             with self.subTest(script=script.name):
@@ -2831,7 +2831,7 @@ print("RESULT " + json.dumps({
 
     def test_all_notebooks_windows_safe_tokens(self):
         nbs = sorted((REPO / "notebooks").glob("*.ipynb"))
-        self.assertEqual(len(nbs), 7, [p.name for p in nbs])
+        self.assertEqual(len(nbs), 8, [p.name for p in nbs])
         for path in nbs:
             nb = json.loads(path.read_text(encoding="utf-8"))
             code = ["".join(c.get("source", [])) for c in nb.get("cells", [])
