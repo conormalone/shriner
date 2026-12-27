@@ -4296,7 +4296,7 @@ class TestPhase5(unittest.TestCase):
             "player_id_offense": ["P", "P", "Q", "R"],
             "player_id_defense": ["A", "B", "C", "D"],
         })
-        folds, report = m.build_folds(reps)
+        folds, report = m.build_folds(reps, cross_year_identity=True)
         self.assertEqual(report["n_folds"], 2)
         self.assertIn([2019, 2020], report["merged"])
         # 2019+2020 merged into one fold, 2021 separate
@@ -4314,7 +4314,7 @@ class TestPhase5(unittest.TestCase):
             "player_id_offense": ["P", "Q", "R"],
             "player_id_defense": ["X", "X", "Y"],
         })
-        folds, report = m.build_folds(reps)
+        folds, report = m.build_folds(reps, cross_year_identity=True)
         self.assertIn([2019, 2020], report["merged"])
         self.assertEqual(report["n_folds"], 2)
 
@@ -4334,9 +4334,10 @@ class TestPhase5(unittest.TestCase):
     def test_leakage_assertion_disjoint(self):
         m = _load_f07()
         folds = [["r1", "r2"], ["r3", "r4"]]
+        rep_year = {"r1": 2022, "r2": 2022, "r3": 2023, "r4": 2023}
         rep_ol = {"r1": "P", "r2": "Q", "r3": "R", "r4": "S"}
         rep_dl = {"r1": "A", "r2": "B", "r3": "C", "r4": "D"}
-        res = m.assert_player_disjoint(folds, rep_ol, rep_dl)
+        res = m.assert_player_disjoint(folds, rep_year, rep_ol, rep_dl)
         for r in res:
             self.assertTrue(r["player_disjoint_ol"])
             self.assertTrue(r["player_disjoint_dl"])
@@ -4431,6 +4432,90 @@ class TestPhase5(unittest.TestCase):
         joined = "\n".join("".join(c.get("source", [])) for c in code)
         for token in (script, "SHRINE_RAW", "SHRINE_ARTIFACTS", "SHRINE_OUTPUTS", "sys.executable"):
             self.assertIn(token, joined, f"{name}: does not reference {token}")
+
+
+class TestPhase5FoldScoping(unittest.TestCase):
+    """Regression (D44 bug): leave-one-year-out must yield one fold per year on multi-year
+    data, not merge all years on jersey-number collisions across years."""
+
+    @staticmethod
+    def _mk(years, ol, dl):
+        return pd.DataFrame({
+            "rep_id": [f"r{i}" for i in range(len(years))],
+            "year": list(years),
+            "player_id_offense": list(ol),
+            "player_id_defense": list(dl),
+        })
+
+    def test_clean_five_years_five_folds(self):
+        m = _load_f07()
+        years, ol, dl = [], [], []
+        for y in (2022, 2023, 2024, 2025, 2026):
+            years += [y, y]
+            ol += [f"P{y}_a", f"P{y}_b"]
+            dl += [f"D{y}_a", f"D{y}_b"]
+        reps = self._mk(years, ol, dl)
+        folds, report = m.build_folds(reps)
+        self.assertEqual(report["n_years"], 5)
+        self.assertEqual(report["n_folds"], 5)
+        self.assertEqual(report["merged"], [])
+        held = {int(reps.loc[reps.rep_id == rid, "year"].iloc[0]) for f in folds for rid in f}
+        self.assertEqual(held, {2022, 2023, 2024, 2025, 2026})
+        rep_year = {f"r{i}": y for i, y in enumerate(years)}
+        rep_ol = {f"r{i}": p for i, p in enumerate(ol)}
+        rep_dl = {f"r{i}": p for i, p in enumerate(dl)}
+        disj = m.assert_player_disjoint(folds, rep_year, rep_ol, rep_dl)
+        self.assertEqual(len(disj), 5)
+        for d in disj:
+            self.assertGreater(d["n_train_reps"], 0)   # no fold has 0 training reps
+            self.assertGreater(d["n_val_reps"], 0)
+            self.assertTrue(d["player_disjoint_ol"])
+            self.assertTrue(d["player_disjoint_dl"])
+
+    def test_jersey_collision_across_years_does_not_merge(self):
+        # The D44 data: the same (team, side, jersey) player_id recurs EVERY year because
+        # jersey numbers repeat between years. This must NOT merge the years.
+        m = _load_f07()
+        years, ol, dl = [], [], []
+        for y in (2022, 2023, 2024, 2025, 2026):
+            years += [y, y]
+            ol += ["east_offense_50", "east_offense_51"]
+            dl += ["east_defense_90", "east_defense_91"]
+        reps = self._mk(years, ol, dl)
+        folds, report = m.build_folds(reps)
+        self.assertEqual(report["n_folds"], 5)
+        self.assertEqual(report["merged"], [])
+        self.assertEqual(report["identity"], "year_scoped_jersey")
+
+    def test_genuine_recurrence_merges_only_those_years(self):
+        # cross_year_identity=True: one player "P" genuinely recurs across 2022+2023 ->
+        # those two years merge; 2024 and 2025 stay separate (3 folds).
+        m = _load_f07()
+        reps = self._mk(
+            [2022, 2022, 2023, 2023, 2024, 2025],
+            ["P", "Q", "P", "R", "S", "T"],
+            ["a", "b", "c", "d", "e", "f"],
+        )
+        folds, report = m.build_folds(reps, cross_year_identity=True)
+        self.assertEqual(report["n_folds"], 3)
+        self.assertEqual(report["merged"], [[2022, 2023]])
+        merged = [f for f in folds if "r0" in f][0]
+        self.assertIn("r2", merged)   # 2023 rep sharing "P"
+        self.assertIn("r3", merged)
+        self.assertEqual(len(merged), 4)
+        self.assertEqual(len(folds), 3)
+
+    def test_train_val_player_disjoint_year_scoped(self):
+        # same jersey string in train (2022) and val (2023) -> still disjoint
+        m = _load_f07()
+        folds = [["r1"], ["r2"]]
+        rep_year = {"r1": 2022, "r2": 2023}
+        rep_ol = {"r1": "east_offense_72", "r2": "east_offense_72"}
+        rep_dl = {"r1": "east_defense_95", "r2": "east_defense_95"}
+        res = m.assert_player_disjoint(folds, rep_year, rep_ol, rep_dl)
+        for r in res:
+            self.assertTrue(r["player_disjoint_ol"])
+            self.assertTrue(r["player_disjoint_dl"])
 
 
 if __name__ == "__main__":

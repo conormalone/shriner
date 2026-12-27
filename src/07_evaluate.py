@@ -119,6 +119,19 @@ def _round(v, nd=6):
     return round(f, nd)
 
 
+def _scoped_pid(year, pid):
+    """Year-scoped player identity (TASK.md step 5; README "number + team + year").
+
+    reps.parquet `player_id` is `{team}_{side}_{jersey}` (DATA_NOTES D13) and jersey numbers
+    repeat between years (README), so the same string in two years is a DIFFERENT player.
+    Scoping to (year, player_id) makes the cross-year leakage/merge rule correct.
+    Returns None when pid is None.
+    """
+    if pid is None:
+        return None
+    return (year, pid)
+
+
 # ----------------------------------------------------------------------------------
 # Sequence assembly with metadata (clip/rep/year/period/player ids + bin_index)
 # ----------------------------------------------------------------------------------
@@ -317,8 +330,17 @@ def build_static_baseline():
 # ----------------------------------------------------------------------------------
 # Fold construction (leave-one-year-out with player-recurrence year merging)
 # ----------------------------------------------------------------------------------
-def build_folds(reps):
-    """Group reps into leave-one-year-out folds; merge years that share any player id.
+def build_folds(reps, cross_year_identity=False):
+    """Group reps into leave-one-year-out folds (TASK.md step 5, line 76).
+
+    Player identity is YEAR-SCOPED by default: reps.parquet `player_id` is
+    `{team}_{side}_{jersey}` (DATA_NOTES D13) and jersey numbers repeat between years
+    (README: "a player is a number plus team and year"), so the same string in two years is
+    a DIFFERENT player. Leave-one-year-out therefore yields one fold per year and the
+    player-disjoint assertion holds by construction; no cross-year merge is attempted.
+
+    cross_year_identity=True treats `player_id` as a genuine cross-year roster id (used in
+    tests to exercise the union-find merge rule): years sharing a player merge transitively.
 
     Returns (folds, report) where folds is a list of lists of rep_ids."""
     rep_year = {}
@@ -343,12 +365,17 @@ def build_folds(reps):
         if ra != rb:
             parent[rb] = ra
 
+    def merge_key(rid, pid):
+        if pid is None:
+            return None
+        return pid if cross_year_identity else (rep_year[rid], pid)
+
     for pidset in (rep_ol_player, rep_dl_player):
         pid_years = {}
         for rid, y in rep_year.items():
-            pid = pidset.get(rid)
-            if pid is not None:
-                pid_years.setdefault(pid, set()).add(y)
+            key = merge_key(rid, pidset.get(rid))
+            if key is not None:
+                pid_years.setdefault(key, set()).add(y)
         for ys in pid_years.values():
             ys = sorted(ys)
             for i in range(1, len(ys)):
@@ -363,19 +390,28 @@ def build_folds(reps):
         "year_groups": year_groups,
         "merged": [g for g in year_groups if len(g) > 1],
         "n_folds": len(year_groups),
+        "identity": "cross_year_roster_id" if cross_year_identity else "year_scoped_jersey",
     }
     return folds, report
 
 
-def assert_player_disjoint(folds, rep_ol_player, rep_dl_player):
+def assert_player_disjoint(folds, rep_year, rep_ol_player, rep_dl_player):
+    """Per-fold player-disjointness with YEAR-SCOPED identity (TASK.md step 5, line 90).
+
+    The same `player_id` string in two different years is a different player (jersey numbers
+    repeat between years), so identity is `(year, player_id)`."""
     result = []
     for val_ids in folds:
         val = set(val_ids)
         train = {rid for f in folds if f is not val_ids for rid in f}
-        ol_val = {rep_ol_player[r] for r in val if rep_ol_player.get(r) is not None}
-        ol_train = {rep_ol_player[r] for r in train if rep_ol_player.get(r) is not None}
-        dl_val = {rep_dl_player[r] for r in val if rep_dl_player.get(r) is not None}
-        dl_train = {rep_dl_player[r] for r in train if rep_dl_player.get(r) is not None}
+        ol_val = {_scoped_pid(rep_year.get(r), rep_ol_player.get(r)) for r in val}
+        ol_train = {_scoped_pid(rep_year.get(r), rep_ol_player.get(r)) for r in train}
+        dl_val = {_scoped_pid(rep_year.get(r), rep_dl_player.get(r)) for r in val}
+        dl_train = {_scoped_pid(rep_year.get(r), rep_dl_player.get(r)) for r in train}
+        ol_val.discard(None)
+        ol_train.discard(None)
+        dl_val.discard(None)
+        dl_train.discard(None)
         result.append({
             "n_train_reps": len(train), "n_val_reps": len(val),
             "player_disjoint_ol": bool(ol_val.isdisjoint(ol_train)),
@@ -558,7 +594,7 @@ def main():
         rep_win_dl[rid] = _as_float_or_none(r.get("win_defense"))
 
     folds, fold_report = build_folds(reps)
-    fold_disjoint = assert_player_disjoint(folds, rep_ol_player, rep_dl_player)
+    fold_disjoint = assert_player_disjoint(folds, rep_year, rep_ol_player, rep_dl_player)
     n_folds = len(folds)
     log(f"folds: n_years={fold_report['n_years']} n_folds={n_folds} "
         f"merged={fold_report['merged']}")
@@ -667,7 +703,11 @@ def main():
         "K": {"OL": K_OL, "DL": K_DL},
         "folds": {"scheme": "leave_one_year_out", "n_years": fold_report["n_years"],
                   "n_folds": n_folds, "year_groups": fold_report["year_groups"],
-                  "merged": fold_report["merged"], "per_fold": fold_disjoint},
+                  "merged": fold_report["merged"], "per_fold": fold_disjoint,
+                  "identity": fold_report["identity"],
+                  "identity_note": "player_id is {team}_{side}_{jersey} (omits the year); jersey "
+                                   "numbers repeat between years (README), so identity is year-scoped "
+                                   "and years are player-disjoint by construction"},
         "outcome_prediction": {
             "tasks": {"OL": {"label": "win_offense"}, "DL": {"label": "win_defense"}},
             "feature_sets": {"static": {"n_features": len(STATIC_OWN) + len(STATIC_OPP),
@@ -942,6 +982,8 @@ def _write_report(block):
              f"- K: OL={block['K']['OL']}, DL={block['K']['DL']} (forced by Conor)",
              f"- folds: {block['folds']['n_folds']} fold(s) over {block['folds']['n_years']} year(s)"
              f" (merged: {block['folds']['merged']})",
+             f"- fold identity: {block['folds'].get('identity')} — "
+             f"{block['folds'].get('identity_note', '')}",
              f"- window: bins {block['outcome_prediction']['window_bins']} (contact .. +0.4 s)", "",
              "## Outcome prediction (no-leakage forward-filtered features)", "",
              "| role | feature set | model | ROC-AUC | Brier | log-loss | n | fold mode |",

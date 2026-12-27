@@ -324,3 +324,27 @@ cycle — see "Analysis population facts" below for the current numbers.**
   in the audit report. `TestEncodingSafety` statically bans `read_text`/`write_text`/`read_csv`/
   `to_csv`/`to_json`/`read_json`/text `open` without `encoding=`, and behaviourally runs the
   pipeline under a forced non-UTF-8 codec.
+
+## D45 — Phase 5 fold fix: LOYO was collapsing to one in-sample fold (2026-12-27, PM)
+
+- **Bug (Conor's 5-year run):** `src/07_evaluate.py` `build_folds` merged ALL years into one fold
+  (`year_groups: [[2022..2026]]`, 0 training reps), so every metric was in-sample
+  (`in_sample_single_fold`) and leave-one-year-out never held a year out.
+- **Root cause (identity-resolution, not a union-find code bug):** canonical `player_id` is
+  `{team}_{side}_{jersey}` (D13) and **omits the year**; README says "numbers repeat between the
+  East and West squads and between years, so a player is a number plus team and year." The same
+  jersey string therefore recurs every year for DIFFERENT players, and the (correct) union-find
+  merged every year pair transitively -> one fold.
+- **Fix:** year-scope the identity. `build_folds` keys the merge on `(year, player_id)` (identity
+  `year_scoped_jersey`) and `assert_player_disjoint` asserts disjointness on `(year, player_id)`.
+  LOYO yields one fold per year (5 folds on 5 years). The genuine-recurrence merge rule is kept
+  (exercised via `build_folds(..., cross_year_identity=True)` in tests) but is never triggered by
+  jersey collisions. The folds block now records `identity` + `identity_note`.
+- **Tests:** new `TestPhase5FoldScoping` (4 tests: 5 clean years -> 5 folds w/ non-empty train;
+  jersey collision across years -> 5 folds not 1; genuine recurrence -> merge only those years,
+  3 folds; year-scoped train/val disjoint). Updated 2 `TestPhase5` merge tests to
+  `cross_year_identity=True` and the leakage test to the year-scoped signature. Green: 15
+  TestPhase5+FoldScoping + 9 static guards = 24 tests.
+- **For Conor's laptop re-run:** `07` should now report `n_folds=5`,
+  `year_groups=[[2022],[2023],[2024],[2025],[2026]]`, `merged=[]`, and per-fold
+  `fold_mode="leave_one_year_out"` with non-empty train.

@@ -571,3 +571,13 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   counter) observed 0.090 vs marginal 0.260 -- i.e. LESS likely, a null result for H1 (full
   500-shuffle p in `numbers.json["evaluate"]`). All results in-sample; the out-of-sample claim
   belongs to Conor's multi-year laptop run.
+
+## D45 — Phase 5 fold-construction fix (2026-12-27, PM)
+
+- The LOYO fold builder in `src/07_evaluate.py` collapsed Conor's 5-year run to ONE fold (0
+  training reps) because canonical `player_id` = `{team}_{side}_{jersey}` omits the year and
+  jersey numbers repeat between years (README), so every year shared "player" ids transitively.
+- Fix: year-scope the identity — merge/disjointness key on `(year, player_id)`. LOYO now yields
+  one fold per year (5 folds); the genuine-recurrence union-find merge is kept (testable via
+  `build_folds(..., cross_year_identity=True)`) and never fires on jersey collisions. Added
+  `TestPhase5FoldScoping` (4 tests). See STATE.md D45.
