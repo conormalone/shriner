@@ -285,12 +285,40 @@ def build_data(numbers):
     _hi = _null_range[1] if isinstance(_null_range, list) and len(_null_range) >= 2 else None
     d["gain_null_range"] = _ci(_lo, _hi)
 
-    # ---- placeholders for out-of-sample ----
+    # ---- out-of-sample results: placeholder now, auto-filled once the multi-year run lands ----
     d["auc_os"] = _placeholder("auc_os")
     d["coupling_verdict"] = _placeholder("coupling_verdict")
     d["hyp_os"] = _placeholder("hyp_os")
     d["gain_os"] = _placeholder("gain_os")
     d["q1_os"] = _placeholder("q1_os")
+
+    if d["is_os"]:
+        _head = []
+        for _role, _fset in (("OL", "static"), ("OL", "coupled_state"), ("OL", "combined"),
+                             ("DL", "static"), ("DL", "coupled_state"), ("DL", "combined")):
+            _mm = by.get((_role, _fset, "logistic"))
+            if _mm is not None:
+                _head.append(f"{_role} {_fset} AUC {_s(_mm.get('roc_auc'))}")
+        if _head:
+            d["auc_os"] = "leave-one-year-out: " + "; ".join(_head)
+        d["hyp_os"] = "re-estimated on the multi-year data (see the table above)"
+
+    if d["has_heldout_coupling"]:
+        _c = comparison.get("coupled", {})
+        _u = comparison.get("uncoupled", {})
+        _cll = _c.get("held_out_ll")
+        _ull = _u.get("held_out_ll")
+        _claim = bool(chmm.get("coupling_claim_out_of_sample"))
+        _word = ("the coupled model beats uncoupled out of sample" if _claim
+                 else "the coupled model does NOT beat uncoupled out of sample")
+        d["coupling_verdict"] = (f"{_word} (held-out log-likelihood: coupled {_s(_cll)} "
+                                 f"vs uncoupled {_s(_ull)})")
+        if _cll is not None and _ull is not None:
+            d["gain_os"] = f"held-out gain {_s(_cll - _ull, 4)} nats/obs (coupled vs uncoupled)"
+
+    _qb_n_years = _dig(numbers, "q1_baseline", "inputs", "n_years")
+    if _qb_n_years is not None and _qb_n_years > 1:
+        d["q1_os"] = "re-estimated out-of-sample on the multi-year data (see outputs/q1_baseline.md)"
 
     # ---- states ----
     d["states"] = _states(numbers)
