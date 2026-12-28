@@ -570,11 +570,73 @@ def _metrics(y, p):
 
 
 # ----------------------------------------------------------------------------------
+# Pose-derived objective outcome (TASK.md step 2: "1-3 objective pose-based outcomes")
+# ----------------------------------------------------------------------------------
+def _pose_rep_labels(oc):
+    """Clip-level objective outcomes -> rep-level pose labels (pure, testable).
+
+    `oc` is a pandas DataFrame with `rep_id` and `rusher_passing_m` (the signed distance, in
+    metres, of the rusher's (DL) pelvis past the blocker's (OL) pelvis plane along the rush
+    axis at the window end, written by src/03_features.py; > 0 = passed). A rep may have more
+    than one clip (EZ + EZ2); the signed distances are averaged and the rep is "rusher passed"
+    iff the mean > 0 (the pass threshold), which matches the majority of the clip-level
+    `rusher_passed` flags when clip distances are comparable.
+
+    Returns (win_dl, win_ol, n_clips):
+      win_dl[rep_id] = 1.0 if the rusher passed else 0.0  (DL win)
+      win_ol[rep_id] = 1.0 - win_dl[rep_id]               (OL win = rusher did NOT pass)
+    """
+    win_dl, win_ol, n_clips = {}, {}, {}
+    for rep_id, g in oc.groupby("rep_id", sort=True):
+        v = pd.to_numeric(g["rusher_passing_m"], errors="coerce").to_numpy(dtype=np.float64)
+        v = v[np.isfinite(v)]
+        if v.size == 0:
+            continue
+        passed = float(np.mean(v) > 0.0)
+        win_dl[str(rep_id)] = passed
+        win_ol[str(rep_id)] = 1.0 - passed
+        n_clips[str(rep_id)] = int(v.size)
+    return win_dl, win_ol, n_clips
+
+
+def build_pose_outcome_labels():
+    """Pose-derived objective binary outcome, read from artifacts/outcomes.parquet.
+
+    03_features.py writes one row per body3d clip that has an anchor and a non-empty window,
+    so this outcome is available for every clip that has body3d (across all years) once
+    body3d_root is provided. Returns (win_ol, win_dl, report); see _pose_rep_labels for the
+    per-rep definition.
+    """
+    path = ART / "outcomes.parquet"
+    if not path.exists():
+        return {}, {}, {"available": False,
+                        "reason": f"missing {path} (run src/03_features.py with body3d_root set)"}
+    oc = pq.read_table(path).to_pandas()
+    oc["rep_id"] = oc["rep_id"].astype(str)
+    win_dl, win_ol, n_clips = _pose_rep_labels(oc)
+    report = {
+        "available": True,
+        "source": str(path),
+        "n_clips": int(len(oc)),
+        "n_reps_with_pose_outcome": len(win_dl),
+        "definition": ("rusher_passed: the rusher's (DL) pelvis passed the blocker's (OL) pelvis "
+                       "plane along the rush axis by the window end (rusher_passing_m > 0); "
+                       "rep-level = mean rusher_passing_m over the rep's clips > 0 -> DL win, "
+                       "else OL win"),
+        "labels": {"OL": "1 - rusher_passed", "DL": "rusher_passed"},
+    }
+    return win_ol, win_dl, report
+
+
+# ----------------------------------------------------------------------------------
 # Main
 # ----------------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-stamp", action="store_true")
+    ap.add_argument("--outcome", choices=["pose", "charting"], default="pose",
+                    help="outcome variable for LOYO prediction: 'pose' = objective body3d-derived "
+                         "'rusher passed' (spans all years); 'charting' = analyst label (2026 only)")
     ap.add_argument("--n-shuffles", type=int, default=N_SHUFFLES)
     ap.add_argument("--n-boot", type=int, default=N_BOOT)
     args = ap.parse_args()
@@ -603,15 +665,29 @@ def main():
     rep_ol_player = {}
     rep_dl_player = {}
     rep_year = {}
-    rep_win_ol = {}
-    rep_win_dl = {}
+    charting_win_ol = {}
+    charting_win_dl = {}
     for _, r in reps.iterrows():
         rid = str(r["rep_id"])
         rep_year[rid] = r["year"]
         rep_ol_player[rid] = _as_str_or_none(r.get("player_id_offense"))
         rep_dl_player[rid] = _as_str_or_none(r.get("player_id_defense"))
-        rep_win_ol[rid] = _as_float_or_none(r.get("win_offense"))
-        rep_win_dl[rid] = _as_float_or_none(r.get("win_defense"))
+        charting_win_ol[rid] = _as_float_or_none(r.get("win_offense"))
+        charting_win_dl[rid] = _as_float_or_none(r.get("win_defense"))
+
+    # ---- outcome variable (TASK.md step 5 outcome prediction) ----
+    # pose = objective body3d-derived "rusher passed" (spans all years); the default.
+    # charting = analyst label PROVISIONAL_P1_v1 (2026 only) -- kept as a secondary path.
+    outcome = args.outcome
+    pose_report = {"available": False, "reason": "not selected (--outcome charting)"}
+    if outcome == "pose":
+        rep_win_ol, rep_win_dl, pose_report = build_pose_outcome_labels()
+        log(f"outcome=pose: {pose_report.get('n_reps_with_pose_outcome', 0)} reps with a "
+            f"pose-derived outcome ({pose_report.get('n_clips', 0)} body3d clips)")
+    else:
+        rep_win_ol = charting_win_ol
+        rep_win_dl = charting_win_dl
+        log("outcome=charting: analyst label PROVISIONAL_P1_v1 (2026 only)")
 
     folds, fold_report = build_folds(reps)
     fold_disjoint = assert_player_disjoint(folds, rep_year, rep_ol_player, rep_dl_player)
@@ -730,7 +806,14 @@ def main():
                                    "numbers repeat between years (README), so identity is year-scoped "
                                    "and years are player-disjoint by construction"},
         "outcome_prediction": {
-            "tasks": {"OL": {"label": "win_offense"}, "DL": {"label": "win_defense"}},
+            "outcome": outcome,
+            "outcome_note": ("pose = objective body3d-derived 'rusher passed' (spans all years); "
+                             "charting = analyst label PROVISIONAL_P1_v1 (2026 only)"),
+            "pose_outcome": pose_report,
+            "tasks": {"OL": {"label": "win_offense",
+                             "n_labelled": int(sum(1 for v in rep_win_ol.values() if v is not None))},
+                      "DL": {"label": "win_defense",
+                             "n_labelled": int(sum(1 for v in rep_win_dl.values() if v is not None))}},
             "feature_sets": {"static": {"n_features": len(STATIC_OWN) + len(STATIC_OPP),
                                         "columns": STATIC_OWN + STATIC_OPP},
                              "coupled_state": {"n_features": len(feat_names),
@@ -1035,6 +1118,8 @@ def _write_report(block):
              f" (merged: {block['folds']['merged']})",
              f"- fold identity: {block['folds'].get('identity')} — "
              f"{block['folds'].get('identity_note', '')}",
+             f"- outcome: {block['outcome_prediction'].get('outcome')} "
+             f"({block['outcome_prediction'].get('outcome_note', '')})",
              f"- window: bins {block['outcome_prediction']['window_bins']} (contact .. +0.4 s)", "",
              "## Outcome prediction (no-leakage forward-filtered features)", "",
              "| role | feature set | model | ROC-AUC | Brier | log-loss | n | fold mode |",

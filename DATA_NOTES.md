@@ -593,3 +593,27 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   folds only. `_metrics` returns `None` for empty/single-class instead of raising.
 - **Tests:** `TestPhase5DegenerateFolds` (3); Phase5 + FoldScoping + static-guard subset green
   (21 tests). seed=42.
+
+## D47 — Phase 5 evaluation: pose-derived objective outcome wired as the default LOYO label (2026-12-28, PM)
+
+- **Context (Conor's multi-year run):** the charting win/loss label covers 2026 only (~93% of
+  labels), so leave-one-year-out OUTCOME prediction degenerates with it (2022–2025 have 0
+  labelled reps; the 2026 fold has a single-class training set). Conor has body3d for
+  ~1,315/1,735 clips spanning all years, and 03 already writes objective pose-derived outcomes
+  to `artifacts/outcomes.parquet` (one row per body3d clip). TASK.md step 2 mandates "1–3
+  objective pose-based outcomes"; step 5 is the out-of-sample outcome prediction.
+- **Wiring (`src/07_evaluate.py`, no methodology change beyond the outcome variable):** added
+  `--outcome {pose,charting}` (default `pose`). `pose` reads `outcomes.parquet` and builds a
+  rep-level binary outcome from `rusher_passed` (`rusher_passing_m > 0`: the rusher's (DL) pelvis
+  passed the blocker's (OL) pelvis plane along the rush axis by the window end; rep-level = mean
+  `rusher_passing_m` over the rep's clips > 0). DL win = rusher passed; OL win = not passed.
+  `charting` keeps the analyst label PROVISIONAL_P1_v1 (2026 only) as the secondary/diagnostic
+  path and reports its degenerate folds honestly (D46 skip logic, no crash).
+  `numbers.json["evaluate"]["outcome_prediction"]` now records `outcome`, `outcome_note`,
+  `pose_outcome` and per-task `n_labelled`.
+- **Why non-degenerate:** the pose outcome exists for every body3d clip across years, so each
+  year contributes labelled reps and LOYO yields non-empty, two-class folds.
+- **Tests:** new `TestPhase5PoseOutcome` (2: clip→rep aggregation incl. missing; multi-year pose
+  outcome in every year → 5 folds, no degenerate skips, non-null LOYO metrics). Phase5 +
+  FoldScoping + DegenerateFolds + PoseOutcome + static guards (NoHardcodedCardinality,
+  EncodingSafety, WindowsSafe) green (30 tests). seed=42.

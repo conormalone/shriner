@@ -4583,5 +4583,64 @@ class TestPhase5DegenerateFolds(unittest.TestCase):
                          (None, None, None))
 
 
+class TestPhase5PoseOutcome(unittest.TestCase):
+    """Step 5: the objective pose-derived outcome (body3d 'rusher passed', spanning all years)
+    is the default LOYO label, and it yields non-degenerate folds and non-null metrics."""
+
+    def test_pose_rep_labels_aggregation(self):
+        m = _load_f07()
+        oc = pd.DataFrame({
+            "rep_id": ["r1", "r1", "r2", "r3", "r4"],
+            "rusher_passing_m": [0.5, -0.1, -0.2, 1.2, np.nan],
+        })
+        win_dl, win_ol, n_clips = m._pose_rep_labels(oc)
+        # r1 mean 0.2 > 0 -> passed (DL win); r2 -0.2 -> not; r3 1.2 -> passed
+        self.assertEqual(win_dl, {"r1": 1.0, "r2": 0.0, "r3": 1.0})
+        self.assertEqual(win_ol, {"r1": 0.0, "r2": 1.0, "r3": 0.0})
+        self.assertEqual(n_clips, {"r1": 2, "r2": 1, "r3": 1})
+        # a rep whose clip distances are all missing is excluded, never fabricated
+        self.assertNotIn("r4", win_dl)
+
+    def test_pose_outcome_loyo_non_degenerate(self):
+        """Pose outcome present in EVERY year -> LOYO yields non-empty folds and non-null
+        out-of-fold metrics for the pose outcome (no degenerate skips)."""
+        m = _load_f07()
+        rng = np.random.default_rng(42)
+        years = [2022, 2023, 2024, 2025, 2026]
+        rep_rows = []
+        joint, static, rep_coupled = [], {}, {}
+        oc_rows = []
+        rid = 0
+        for year in years:
+            for k in range(4):
+                r = f"r{rid}"
+                rep_rows.append({"rep_id": r, "year": year,
+                                 "player_id_offense": f"OL{year}_{k}",
+                                 "player_id_defense": f"DL{year}_{k}"})
+                joint.append({"rep_id": r})
+                static[r] = {"static_ol": rng.normal(size=3), "static_dl": rng.normal(size=3)}
+                rep_coupled[r] = rng.normal(size=4)
+                passed = float(k % 2)   # balanced pass/not-pass within every year
+                oc_rows.append({"rep_id": r, "rusher_passing_m": 0.6 if passed else -0.6})
+                rid += 1
+        reps = pd.DataFrame(rep_rows)
+        folds, report = m.build_folds(reps)
+        self.assertEqual(report["n_years"], 5)
+        self.assertEqual(report["n_folds"], 5)
+        self.assertTrue(all(len(f) == 4 for f in folds))
+        win_dl, win_ol, _ = m._pose_rep_labels(pd.DataFrame(oc_rows))
+        metrics, skips = m._run_outcome_prediction(
+            joint, static, rep_coupled, win_ol, win_dl, folds, len(folds), [])
+        self.assertEqual(skips, [])
+        for role in ("OL", "DL"):
+            row = next(x for x in metrics if x["role"] == role and x["feature_set"] == "static"
+                       and x["model"] == "logistic")
+            self.assertEqual(row["fold_mode"], "leave_one_year_out")
+            self.assertIsNotNone(row["roc_auc"])
+            self.assertIsNotNone(row["brier"])
+            self.assertIsNotNone(row["log_loss"])
+            self.assertEqual(row["n"], 20)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

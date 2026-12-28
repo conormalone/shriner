@@ -1,6 +1,6 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-27 (PM, D46: Phase 5 evaluation survives degenerate held-out folds)
+Last updated: 2026-12-28 (PM, D47: pose-derived outcome wired as the default LOYO label)
 
 ## Phase
 
@@ -365,3 +365,21 @@ cycle — see "Analysis population facts" below for the current numbers.**
 - **Tests:** new `TestPhase5DegenerateFolds` (3 tests: 0-labelled year, single-class year,
   `_metrics` empty/single-class). Green: TestPhase5 (11) + TestPhase5FoldScoping (4) +
   TestPhase5DegenerateFolds (3) + TestNoHardcodedCardinality (3) = 21 tests. seed=42.
+
+## D47 — pose-derived objective outcome is the default LOYO label (2026-12-28, PM)
+
+- **Context:** the charting win/loss label covers 2026 only (~93% of labels), so LOYO OUTCOME
+  prediction degenerates with it (2022–2025 have 0 labelled reps; the 2026 fold is single-class).
+  Conor has body3d for ~1,315/1,735 clips across all years; 03 already writes the objective
+  pose-derived outcomes to `artifacts/outcomes.parquet` (TASK.md step 2).
+- **Change (no methodology change beyond the outcome variable):** `src/07_evaluate.py` gains
+  `--outcome {pose,charting}` (default `pose`). `pose` reads `outcomes.parquet` and builds a
+  rep-level binary outcome from `rusher_passed` (`rusher_passing_m > 0` = the rusher's (DL)
+  pelvis passed the blocker's (OL) pelvis plane along the rush axis by the window end; rep-level
+  = mean `rusher_passing_m` over the rep's clips). DL win = passed; OL win = not passed.
+  `charting` keeps the analyst label (2026 only) as the secondary path and reports its
+  degenerate folds honestly (D46 skip logic). `numbers.json["evaluate"]["outcome_prediction"]`
+  records `outcome`, `outcome_note`, `pose_outcome`, per-task `n_labelled`.
+- **Tests:** new `TestPhase5PoseOutcome` (2). Green: TestPhase5 (11) + FoldScoping (4) +
+  DegenerateFolds (3) + PoseOutcome (2) + NoHardcodedCardinality (3) + EncodingSafety (2) +
+  WindowsSafe (5) = 30 tests. seed=42.
