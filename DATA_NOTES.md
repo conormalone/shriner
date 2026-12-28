@@ -617,3 +617,21 @@ Each decision gets an ID, a timestamp, who made it (Main or PM), the reason, and
   outcome in every year → 5 folds, no degenerate skips, non-null LOYO metrics). Phase5 +
   FoldScoping + DegenerateFolds + PoseOutcome + static guards (NoHardcodedCardinality,
   EncodingSafety, WindowsSafe) green (30 tests). seed=42.
+
+## D48 — body3d root defaults to `<raw>/body3d` (2026-12-28, PM)
+
+- **Conor (via Main):** “the folder is body3d and it is in the raw folder” — his body3d
+  `<clip_id>.npz` files (~1,315) live at `<raw>/body3d`, inside the raw data folder. This
+  **overrides the D33 explicit-path convention for body3d only**: he does not want a separate
+  `body3d_root` path cell.
+- **Change (path resolution only, no methodology change):** `src/03_features.py:resolve_body3d_root()`
+  now treats `SHRINE_BODY3D` empty (`""`) as “default to `<raw>/body3d`” (used if it exists and
+  holds ≥1 `.npz`) instead of “explicit none”. A non-empty `SHRINE_BODY3D` is unchanged (explicit
+  override wins); the unset candidate list is unchanged (direct-script / `run_all.sh`
+  reproducibility). Notebook 03's path cell now sets `body3d_root = raw / "body3d"` (derived from
+  `raw`, not a hand-edited path) and degrades to None when that folder is absent, so Conor just
+  runs all cells. 04 reuses 03's resolver, so Phase 3 inherits the same default.
+- **Tests:** `TestWindowsSafe.test_body3d_default_and_explicit_override` (renamed from
+  `test_body3d_explicit_none_env`) asserts the new default
+  (empty `SHRINE_BODY3D` + a raw dir with a `body3d` subfolder resolves to `<raw>/body3d`, and a
+  non-empty `SHRINE_BODY3D` still wins). Docstrings + `PHASE3_SPEC.md` note the default.

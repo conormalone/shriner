@@ -2772,7 +2772,8 @@ print(json.dumps(out))
                 self.assertTrue(entry["isdigit"],
                                 f"{script.name}: rss_str()={entry['rss_str']!r} not numeric")
 
-    def test_body3d_explicit_none_env(self):
+    def test_body3d_default_and_explicit_override(self):
+        """D48: empty SHRINE_BODY3D defaults to <raw>/body3d; a non-empty value still wins."""
         script = REPO / "src" / "03_features.py"
         driver = r"""
 import json, runpy, sys
@@ -2783,32 +2784,44 @@ print("RESULT " + json.dumps({
     "tried": tried,
 }))
 """
-        env = {**os.environ, "SHRINE_BODY3D": ""}
-        r = subprocess.run([PY, "-c", driver, str(script)], cwd=str(REPO), env=env,
-                           capture_output=True, text=True, encoding="utf-8", timeout=600)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        line = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")][-1]
-        res = json.loads(line[len("RESULT "):])
-        self.assertIsNone(res["chosen"], f"explicit none picked a root: {res}")
-        self.assertEqual(res["tried"], [], "explicit none must not probe any candidate")
-        self.assertNotIn("body3d candidate", r.stdout,
-                         "explicit none must not log candidate probing")
 
-        tmp = tempfile.mkdtemp(prefix="shrine_b3d_")
-        try:
-            tdir = Path(tmp).resolve()
-            (tdir / "clip_dummy.npz").write_bytes(b"")
-            env = {**os.environ, "SHRINE_BODY3D": str(tdir)}
+        def resolve(env):
             r = subprocess.run([PY, "-c", driver, str(script)], cwd=str(REPO), env=env,
                                capture_output=True, text=True, encoding="utf-8", timeout=600)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             line = [ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")][-1]
-            res = json.loads(line[len("RESULT "):])
-            self.assertIsNotNone(res["chosen"], "non-empty SHRINE_BODY3D not used")
-            self.assertEqual(Path(res["chosen"]).resolve(), tdir)
+            return json.loads(line[len("RESULT "):])
+
+        tmp = tempfile.mkdtemp(prefix="shrine_b3d_")
+        try:
+            # body3d_root=None (SHRINE_BODY3D empty) + a raw dir containing a body3d subfolder
+            raw_tmp = (Path(tmp) / "raw").resolve()
+            body_dir = raw_tmp / "body3d"
+            body_dir.mkdir(parents=True)
+            (body_dir / "clip_dummy.npz").write_bytes(b"")
+            res = resolve({**os.environ, "SHRINE_RAW": str(raw_tmp), "SHRINE_BODY3D": ""})
+            self.assertIsNotNone(res["chosen"], "empty SHRINE_BODY3D did not default to <raw>/body3d")
+            self.assertEqual(Path(res["chosen"]).resolve(), body_dir.resolve())
             self.assertEqual(len(res["tried"]), 1, res["tried"])
-            self.assertEqual(Path(res["tried"][0]["path"]).resolve(), tdir)
             self.assertTrue(res["tried"][0]["exists"])
+
+            # explicit body3d_root still wins over the default
+            other = (Path(tmp) / "explicit").resolve()
+            other.mkdir()
+            (other / "clip_x.npz").write_bytes(b"")
+            res = resolve({**os.environ, "SHRINE_RAW": str(raw_tmp), "SHRINE_BODY3D": str(other)})
+            self.assertIsNotNone(res["chosen"], "non-empty SHRINE_BODY3D not used")
+            self.assertEqual(Path(res["chosen"]).resolve(), other)
+            self.assertEqual(len(res["tried"]), 1, res["tried"])
+            self.assertTrue(res["tried"][0]["exists"])
+
+            # empty + no body3d subfolder -> None, still probes <raw>/body3d (no crash)
+            bare_raw = (Path(tmp) / "bare").resolve()
+            bare_raw.mkdir()
+            res = resolve({**os.environ, "SHRINE_RAW": str(bare_raw), "SHRINE_BODY3D": ""})
+            self.assertIsNone(res["chosen"], "no body3d subfolder should yield None")
+            self.assertEqual(len(res["tried"]), 1, res["tried"])
+            self.assertFalse(res["tried"][0]["exists"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

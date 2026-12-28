@@ -46,7 +46,7 @@ the plan disagree, stop and ask the PM.
 Env (same style as 00/01/02/03): `SHRINE_RAW` (default `~/data/shrine`), `SHRINE_ARTIFACTS`
 (default `<repo>/artifacts`), `SHRINE_OUTPUTS` (default `<repo>/outputs`), `SHRINE_BODY3D`
 (optional; same candidate list and printing as 03's `resolve_body3d_root`, reuse it by importing
-03). Body3d root candidates and every path tried are printed.
+03; when unset/empty, body3d defaults to `<raw>/body3d`). Body3d root candidates and every path tried are printed.
 
 Required inputs (print each path and `exists()` before raising):
 `artifacts/features.parquet`, `artifacts/outcomes.parquet`, `artifacts/reps.parquet`,

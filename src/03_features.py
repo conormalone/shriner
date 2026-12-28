@@ -9,7 +9,7 @@ Reads (read-only)
     artifacts/clips.parquet
     artifacts/reps.parquet
     artifacts/qc_report.json            (optional: smoothing cutoff; fallback 12 Hz)
-    <body3d root>/<clip_id>.npz         (optional per clip; coverage reported)
+    <body3d root>/<clip_id>.npz         (optional per clip; defaults to <raw>/body3d; coverage reported)
 
 Writes
 
@@ -609,14 +609,15 @@ def resolve_body3d_root():
 
     Env rule (`SHRINE_BODY3D`):
       - set and non-empty -> only that path (expanded) is considered;
-      - set but empty ("") -> explicitly none: no candidates, no directory probing,
-        returns (None, []); this is how a notebook says "the user has no body3d";
+      - set but empty ("") -> default to <raw>/body3d (SHRINE_RAW's "body3d"
+        subfolder); used if it exists and holds at least one .npz (D48: Conor's
+        body3d lives at <raw>/body3d, so no separate body3d path is needed);
       - unset -> the built-in candidate list below, in order (direct-script and
         run_all.sh reproducibility: it is what produced numbers.json's root).
     """
     if "SHRINE_BODY3D" in os.environ:
         env = os.environ["SHRINE_BODY3D"]
-        cands = [Path(env).expanduser()] if env else []
+        cands = [Path(env).expanduser()] if env else [RAW / "body3d"]
     else:
         cands = [
             RAW / "body3d",

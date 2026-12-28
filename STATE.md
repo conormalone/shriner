@@ -1,6 +1,6 @@
 # STATE — Shrine Bowl project (coupled-HMM edition)
 
-Last updated: 2026-12-28 (PM, D47: pose-derived outcome wired as the default LOYO label)
+Last updated: 2026-12-28 (PM, D48: body3d root defaults to `<raw>/body3d`)
 
 ## Phase
 
