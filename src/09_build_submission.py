@@ -421,6 +421,8 @@ def _figures():
          "title": "Contact detection check: wrist-to-opponent distance against the contact threshold"},
         {"key": "q1_baseline_primary", "file": "q1_baseline_primary.png",
          "title": "Shared-frame (body3d) baseline"},
+        {"key": "body_model_states", "file": "body_model_states.png",
+         "title": "Representative 26-joint 3D pose for each HMM posture (one example per state)"},
     ]
 
 
@@ -451,6 +453,25 @@ def _figure_html(key, figures):
             return (f"<figure><img src=\"{data}\" alt=\"Figure {num}\">"
                     f"<figcaption>Figure {num} - {fi['title']}</figcaption></figure>")
     return f"<p>[figure {key} not found]</p>"
+
+
+def _render_body_models():
+    """Generate the body-model figure via src/body_model_figs.py (idempotent, non-fatal).
+
+    Runs the renderer before the figures are embedded so notebook 09 stays a single entry
+    point.  A missing artifacts file is reported and the figure embeds as 'image missing'
+    rather than crashing the build.
+    """
+    import importlib.util
+    path = Path(__file__).resolve().parent / "body_model_figs.py"
+    spec = importlib.util.spec_from_file_location("body_model_figs", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    status = mod.render_body_models(out_dir=OUT, art_dir=ART)
+    if status.get("n_rendered") == 0:
+        log("body-model figure not rendered (no examples / trajectories unavailable); "
+            "submission will show the figure as missing")
+    return status
 
 
 # --------------------------------------------------------------------------------------
@@ -521,6 +542,8 @@ into {K_DL}, named below from each posture's average measurements.
 | | posture | share | typical read |
 |---|---|---|---|
 {state_table_rows}
+
+[[FIG:body_model_states]]
 
 **Does the blocker's hand posture move the rusher?** Yes, in one direction. A neutral, engaged
 blocker set is followed by the rusher going patient - {h3_obs} of the time against a {h3_marg}
@@ -697,6 +720,7 @@ def main():
     t0 = time.time()
 
     numbers = _load_numbers()
+    _render_body_models()
     d = build_data(numbers)
     md, html_inner, n_words = render(d)
 
