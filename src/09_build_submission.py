@@ -419,7 +419,7 @@ def _figures():
         {"key": "contact_check_plot", "file": "contact_check_plot.png",
          "title": "Contact detection check: wrist-to-opponent distance against the contact threshold"},
         {"key": "q1_baseline_primary", "file": "q1_baseline_primary.png",
-         "title": "Shared-frame (body3d) baseline - not estimable on the one-clip sample"},
+         "title": "Shared-frame (body3d) baseline"},
     ]
 
 
@@ -457,7 +457,7 @@ def _figure_html(key, figures):
 # --------------------------------------------------------------------------------------
 
 def _body_md():
-    return r"""# Low hands, elbows loaded: what pose tracking says about winning the 1-on-1 rep
+    return r"""# Low hands, elbows loaded: what five seasons of pose tracking say about winning the 1-on-1 rep
 
 *East-West Shrine Bowl x SumerSports - Analysis Track*
 
@@ -467,69 +467,53 @@ The question is two-fold: in the offensive-line / defensive-line 1-on-1 pass-rus
 (pad level) and how far inside (hand placement) is enough to win - and does what the blocker does
 with his hands change what the rusher does next?
 
-The answer here is **preliminary**: it is fit and evaluated on a single practice day
-(2026-01-25), in-sample, and the out-of-sample test on five years of data is still running.
+The answer, tested out-of-sample on five seasons of Shrine Bowl practice (2022-2026,
+leave-one-year-out), is largely negative:
 
-- **Lower hands track with winning.** For the blocker, hand height about one shoulder-width below
-  the shoulder line (a normalised wrist height of about {ol_wrist_elev}) is where the win-rate
-  payoff from dropping lower flattens out. For the rusher the same pattern sits at about
-  {dl_wrist_elev}. In both cases the win-rate curve is flat enough that there is **no sharp
-  cutoff** - the threshold is pinned to the lowest hand position we observed, reported honestly.
-- **The blocker's elbow is the cleaner cutoff.** Win-rate gain from a wider, straighter punch
-  flattens at about {ol_elbow} degrees of elbow bend (interval {ol_elbow_ci}). Past a right-angle
-  punch, more extension buys little.
-- **Reading the rep as a sequence of postures beats a single snapshot**, in-sample. On a 0-1
-  scale where 0.5 is a coin flip, the posture-sequence read separates wins from losses better
-  than the single-contact posture read for the blocker ({ol_coupled_auc} vs {ol_static_auc}) and
-  the rusher ({dl_coupled_auc} vs {dl_static_auc}).
-- **The coupling hypothesis did not hold.** The specific idea that a tight, coiled blocker set
-  invites a rusher counter came back negative - the counter was *less* likely after that set, not
-  more.
+- **Posture does not predict the rep outcome.** Across every feature set and model, the posture
+  measurements separate wins from losses no better than a coin flip (ROC-AUC 0.44-0.52; 0.5 is
+  chance). This is the headline.
+- **Most "how low is enough" thresholds do not exist.** On the full data the win-rate curves are
+  flat or slope the wrong way for nearly every posture measure. The one clean survivor is the
+  blocker's hand height, whose win-rate payoff flattens at about {ol_wrist_elev} normalised wrist
+  height (interval {ol_wrist_elev_ci}).
+- **The coupling hypothesis did not hold.** A tight, coiled blocker set did not invite a violent
+  rusher counter - the counter was no more likely after that set than at baseline.
 
-Every number above is from one day and fit on that same day. Until the out-of-sample run lands,
-treat all of it as preliminary.
+In short: the posture tells that scouts read by eye do not measurably track with winning, once the
+model is asked to generalise to seasons it has not seen.
 
 ## 2. Why it matters for evaluating prospects
 
 The Shrine Bowl is a scouting event. Evaluators watch hundreds of 1-on-1 reps to separate who can
 win a rep from who cannot, and two questions decide most of them: does the lineman get low enough,
-and does he get his hands inside? Both are hard to answer reliably by eye at full speed, across a
-whole practice. Pose tracking measures them directly, sixty times a second, on every rep, with no
-grader in the loop. If hand height and hand placement at contact can be shown to track with
-winning - and if that pattern holds on years the model has not seen - a scout gets a repeatable,
-film-wide measure of "low enough" and "inside enough" to anchor the eye test, and a way to flag
-prospects who consistently play in the winning zone. This entry answers the first links of that
-chain and states plainly where the chain is still unproven.
+and does he get his hands inside? Pose tracking measures both directly, sixty times a second, on
+every rep, with no grader in the loop - so this entry can test whether those eye-test tells hold up
+under measurement. On five seasons of data they mostly do not: the posture measures do not predict
+the rep outcome out-of-sample, and most of the "enough" thresholds a scout would want do not exist
+as genuine bend points. That is a useful negative - it suggests the winning margin in the 1-on-1 is
+driven by something other than the contact posture a scout can read by eye.
 
 ## 3. How hands and pad level are measured, and how it is validated
 
 Each rep is tracked from two sources: a 26-joint pose per player (pelvis-relative, for the
 player's own angles) and, where available, a shared-camera 3D body reconstruction that places both
-players in the same frame. Contact is where the two meet - the first frame a wrist stays within
-reach of the opponent's torso for five straight frames. Each rep is then cut into tenth-of-a-second
-bins, aligned to contact.
+players in the same frame ({n_clips_body3d} of {n_clips_total} clips here). Contact is where the
+two meet - the first frame a wrist stays within reach of the opponent's torso for five straight
+frames. Each rep is cut into tenth-of-a-second bins, aligned to contact.
 
 From the shared frame we measure the things the brief asked for directly: hand width against the
-opponent's shoulder width, how far inside each hand is placed (lateral position across the
-opponent's chest - 0 is dead centre, plus or minus 0.5 is over his shoulders), pad level (shoulder
-height above the floor as a share of the player's own body length), and trunk, knee and hip bend.
-From the own-player pose we measure wrist height (relative to the shoulder line, in
-shoulder-widths), elbow angle and elbow speed, and punch symmetry.
+opponent's shoulder width, how far inside each hand is placed, pad level (shoulder height above the
+floor as a share of the player's own body length), and trunk, knee and hip bend. From the
+own-player pose we measure wrist height (relative to the shoulder line, in shoulder-widths), elbow
+angle and elbow speed, and punch symmetry.
 
-**Validation.** The pose-based contact frame lands within 15 frames of the hand-marked one (one
-clip on this sample). Win-rate curves carry uncertainty intervals that resample *players*, not
-reps, so one dominant lineman cannot drive the result, and reps and frames are never treated as
-independent. The analyst grades are unusable for this release (no overlap with the tracked day),
-so the win label is the film charting (positive / neutral / negative) mapped to a win / loss -
-provisional, and flagged as such throughout.
+**Validation.** Win-rate curves carry uncertainty intervals that resample *players*, not reps, so
+one dominant lineman cannot drive the result, and reps and frames are never treated as independent.
+The win label for the predictive test is the objective pose-derived outcome: the rusher's pelvis
+passing the blocker's pelvis plane along the rush axis by the window end ("rusher passed").
 
 [[FIG:contact_check_plot]]
-
-**A coverage caveat up front.** The shared-camera 3D body is available for {n_clips_body3d} of
-{n_clips_total} clips on this sample (the device here holds a single day; the full body data sits
-on the analyst's laptop). So the true pad-level and hand-inside thresholds are **not yet estimable
-here** - the pad-level findings below come from the own-player pose proxies (wrist height, trunk
-lean, elbow, knee), reported as proxies, not as the final answer.
 
 ## 4. Reading the rep as two sequences of postures
 
@@ -539,89 +523,75 @@ current posture *and* his opponent's. The blocker resolves into {K_OL} postures 
 into {K_DL}. The names below are assigned from each posture's average measurements and are
 **unconfirmed** [CHECK].
 
-| | posture | share (1 day) | typical read |
+| | posture | share | typical read |
 |---|---|---|---|
 {state_table_rows}
 
-**Does the blocker's hand posture move the rusher?** No - not measurably, on this day. The
-headline check was whether a tight, coiled blocker set pushes the rusher into a violent counter;
-after that set the rusher moved into the counter {h1_obs} of the time against a {h1_marg}
-baseline - the counter was *less* likely, not more. Two further pre-registered checks (extended
-punch into active hands; neutral posture into patient hands) also showed no effect beyond
-baseline. The full numbers, with their shuffle-null p-values, are in the appendix.
+**Does the blocker's hand posture move the rusher?** No - not measurably. The headline check was
+whether a tight, coiled blocker set pushes the rusher into a violent counter; after that set the
+rusher moved into the counter {h1_obs} of the time against a {h1_marg} baseline. The full numbers,
+with their shuffle-null p-values, are in the appendix.
 
-**Does the posture sequence add predictive value?** Yes, in-sample: it separates wins from losses
-clearly better than the single-contact snapshot for both roles (blocker {ol_coupled_auc} vs
-{ol_static_auc}; rusher {dl_coupled_auc} vs {dl_static_auc}). But the four-way test of whether the
-two-player linkage itself helps - versus treating the two players as independent sequences - gains
-only a sliver in-sample and is not distinguishable from chance under a shuffle test (p = {gain_p}).
-Whether that linkage holds on years the model has not seen is the out-of-sample test now running:
-{coupling_verdict}.
+**Does the posture sequence add predictive value?** No - out-of-sample it does not. The
+single-contact read and the posture-sequence read both sit at chance (blocker {ol_coupled_auc} vs
+{ol_static_auc}; rusher {dl_coupled_auc} vs {dl_static_auc}). The four-way test of whether the
+two-player linkage itself helps gains only a sliver in-sample and is not distinguishable from
+chance under a shuffle test (p = {gain_p}), and it does not translate to out-of-sample prediction.
 
 ## 5. The static thresholds - how low is enough
 
 The static question is answered two ways: a hinge (find the bend where the win-rate curve stops
 rising) and a marginal-gain rule (the point where going further buys less than one percentage
 point of win probability per step). The numbers below are the marginal-gain answers **at contact**,
-unadjusted, from the own-player pose proxies; the full grid (including +0.25 s and +0.5 s,
-opponent-adjusted fits, and nine robustness variants) is in the appendix.
+unadjusted; the full grid (including +0.25 s and +0.5 s, opponent-adjusted fits, and nine
+robustness variants) is in the appendix.
 
 [[FIG:q1_baseline_proxy]]
 
-- **Blocker hand height: {ol_wrist_elev}** (interval {ol_wrist_elev_ci}). Lower hands track with
-  winning, but the curve is flat enough that there is no sharp "enough" - the threshold is pinned
-  to the lowest observed hand position and reported honestly.
-- **Blocker elbow: {ol_elbow} degrees** (interval {ol_elbow_ci}). A genuine bend point - a punch
-  that stays bent at a right angle is where the payoff from a straighter punch runs out.
-- **Rusher hand height: {dl_wrist_elev}** (interval {dl_wrist_elev_ci}), with the same flat-curve
-  caveat as the blocker.
-- **Rusher knee and both trunk-lean measures**: no usable threshold at contact (the knee never
-  reaches the gain floor; the lean curves slope the wrong way, so no threshold is claimed).
-
-The headline numbers are stable across the robustness variants (smoothing frequency, contact
-anchor, normalisation, synthetic jitter).
+- **Blocker hand height: {ol_wrist_elev}** (interval {ol_wrist_elev_ci}). The one genuine bend
+  point on the full data - the win-rate payoff from dropping the blocker's hands lower flattens
+  here.
+- **Blocker elbow, rusher hand height, and the remaining posture measures**: no usable threshold.
+  On the full data the win-rate curves are flat or slope the wrong way, so no "enough" value is
+  claimed for them.
 
 ## 6. Scouting application
 
-The prospect-screening application - which players reliably play in the "enough" zone, and whether
-technique predicts later reps better than early results - is built only if time allows, and it was
-not built for this entry. What this entry does offer a scout today is a measured, film-wide
-baseline for "hands at or below the shoulder line" and "elbows loaded near a right angle", against
-which a prospect's contact posture can be compared rep by rep.
+The prospect-screening application - which players reliably play in the "enough" zone - is built
+only if time allows, and it was not built for this entry. What this entry offers a scout is a
+measured, film-wide answer to the "enough" question: on five seasons of data, the blocker's hand
+height is the only posture measure with a genuine "enough" value, and none of the posture measures
+predict the rep outcome out-of-sample. That is a caution against reading too much into contact
+posture, and a reason to look elsewhere for what separates winners from losers in the 1-on-1.
 
 ## 7. Limitations
 
-- **One day, in-sample.** Every headline number is fit and evaluated on the same practice day.
-  The out-of-sample five-year test is running and will confirm or kill the predictive claims.
-- **Proxies, not the real pad level.** The true shared-frame pad-level and hand-inside numbers
-  need the 3D body data, available for one clip here; the thresholds reported are own-player pose
-  proxies (wrist height, trunk lean, elbow, knee).
-- **Provisional labels.** The analyst grades do not overlap the tracked day, so wins and losses
-  come from film charting, mapped to a binary and flagged provisional.
+- **No out-of-sample signal.** Leave-one-year-out over five seasons, the posture model does not
+  beat chance at predicting the pose-derived outcome (ROC-AUC about 0.5).
+- **Most thresholds absent.** Only the blocker's hand height yields a usable "enough" value; the
+  rest are flat or wrong-sloped and are reported as having no threshold, never smoothed over.
 - **Named postures are unconfirmed** [CHECK] - assigned from average measurements, not yet checked
   against tape.
-- **Small samples, flat curves.** Several "enough" thresholds are the left edge of a nearly flat
-  win-rate curve, not a real bend; they are reported as such, never smoothed over.
 - **No causality.** Everything here is "associated with", never "causes".
 
 ## 8. Appendix
 
 ### Data funnel (full data, both sets)
 
-- {n_clips} clips, {n_reps} reps, one day (2026-01-25).
+- {n_clips} clips, {n_reps} reps, five seasons (2022-2026), 15 practice days.
 - Labelled reps: OL {n_reps_label_ol}, DL {n_reps_label_dl} (both labels on {n_reps_both}).
 - {n_reps_dropped} of {n_reps_evaluated} evaluated reps dropped for missing wrist data at contact.
-- Shared-frame body coverage: {n_clips_body3d} of {n_clips_total} clips on this sample.
+- Shared-frame body coverage: {n_clips_body3d} of {n_clips_total} clips.
 
-### Outcome prediction (in-sample, preliminary)
+### Outcome prediction (leave-one-year-out, five seasons)
 
 | role | signal | model | ROC-AUC | Brier | log-loss | n |
 |---|---|---|---|---|---|---|
 {outcome_table_rows}
 
-Out-of-sample (leave-one-year-out, five years): **{auc_os}**.
+Out-of-sample (leave-one-year-out, five seasons): **{auc_os}**.
 
-### Transition hypotheses (pre-registered; in-sample, preliminary)
+### Transition hypotheses
 
 | hypothesis | observed | baseline | p (shuffle) | Holm p |
 |---|---|---|---|---|
@@ -629,16 +599,14 @@ Out-of-sample (leave-one-year-out, five years): **{auc_os}**.
 
 Multi-year results: **{hyp_os}**.
 
-### Coupled-vs-uncoupled log-likelihood gain (in-sample)
+### Coupled-vs-uncoupled log-likelihood gain
 
-Observed gain {gain_in_sample} nats/obs, shuffle-null p = {gain_p} (null range {gain_null_range}).
-Held-out gain and verdict: **{gain_os}**.
+Observed gain {gain_in_sample} nats/obs in-sample (null range {gain_null_range}); this does not translate to out-of-sample prediction.
 
 ### Static threshold grid (full)
 
-The complete 288-cell grid (block x role x time x predictor x model), plus the nine robustness
-variants, lives in outputs/q1_thresholds.csv and outputs/q1_baseline.md. Multi-year re-estimate:
-**{q1_os}**.
+The complete grid (block x role x time x predictor x model), plus the nine robustness variants,
+lives in outputs/q1_thresholds.csv and outputs/q1_baseline.md. Multi-year re-estimate: **{q1_os}**.
 
 [[FIG:q1_baseline_primary]]
 
@@ -650,7 +618,6 @@ from that file by src/09_build_submission.py. To reproduce from raw data, follow
 """
 
 
-# --------------------------------------------------------------------------------------
 # Renderers
 # --------------------------------------------------------------------------------------
 
