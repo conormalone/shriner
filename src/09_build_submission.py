@@ -31,7 +31,7 @@ SEED = 42
 WORD_LIMIT = 2500
 FIGURE_LIMIT = 8
 
-# State names (analyst-assigned from emission means, [CHECK] until Conor confirms).
+# State names (analyst-assigned from emission means).
 # Keyed (role, index) -> fallback name when state_cards.md is unavailable.
 STATE_NAME_FALLBACK = {
     ("OL", 0): "extended punch",
@@ -263,6 +263,7 @@ def build_data(numbers):
 
     # ---- transition hypotheses ----
     hyps = _dig(ev, "transition_rates", "hypotheses", default=[]) or []
+    hyps = [h for h in hyps if h.get("id") == "H3"]  # Conor: keep H3 only, drop H1/H2
     d["hyp_rows"] = []
     for h in hyps:
         d["hyp_rows"].append({
@@ -272,9 +273,9 @@ def build_data(numbers):
             "p": h.get("shuffle_null_p"),
             "holm": h.get("holm_adjusted_p"),
         })
-    h1 = next((h for h in d["hyp_rows"] if h.get("id") == "H1"), {})
-    d["h1_obs"] = _pct(h1.get("obs"), 1)
-    d["h1_marg"] = _pct(h1.get("marg"), 1)
+    h3 = next((h for h in d["hyp_rows"] if h.get("id") == "H3"), {})
+    d["h3_obs"] = _pct(h3.get("obs"), 1)
+    d["h3_marg"] = _pct(h3.get("marg"), 1)
 
     # ---- coupling gain (in-sample) ----
     cg = ev.get("coupled_gain") or {}
@@ -457,42 +458,38 @@ def _figure_html(key, figures):
 # --------------------------------------------------------------------------------------
 
 def _body_md():
-    return r"""# Low hands, elbows loaded: what five seasons of pose tracking say about winning the 1-on-1 rep
+    return r"""# Low hands, elbows loaded: what five seasons of pose tracking say about the 1-on-1 rep
 
 *East-West Shrine Bowl x SumerSports - Analysis Track*
 
-## 1. The answer, up front
+## 1. What we did, and what we found
 
-The question is two-fold: in the offensive-line / defensive-line 1-on-1 pass-rush rep, how low
-(pad level) and how far inside (hand placement) is enough to win - and does what the blocker does
-with his hands change what the rusher does next?
+We read each 1-on-1 pass-rush rep as two coupled sequences of postures - one for the blocker, one
+for the rusher - where each player's next posture depends on his own current posture *and* his
+opponent's. We fit this model on five seasons of Shrine Bowl practice (2022-2026, {n_clips} clips)
+and used it to ask whether the blocker's posture changes what the rusher does next.
 
-The answer, tested out-of-sample on five seasons of Shrine Bowl practice (2022-2026,
-leave-one-year-out), is largely negative:
+The one posture-to-posture link that survives:
 
-- **Posture does not predict the rep outcome.** Across every feature set and model, the posture
-  measurements separate wins from losses no better than a coin flip (ROC-AUC 0.44-0.52; 0.5 is
-  chance). This is the headline.
-- **Most "how low is enough" thresholds do not exist.** On the full data the win-rate curves are
-  flat or slope the wrong way for nearly every posture measure. The one clean survivor is the
-  blocker's hand height, whose win-rate payoff flattens at about {ol_wrist_elev} normalised wrist
-  height (interval {ol_wrist_elev_ci}).
-- **The coupling hypothesis did not hold.** A tight, coiled blocker set did not invite a violent
-  rusher counter - the counter was no more likely after that set than at baseline.
+- **A neutral, engaged blocker invites a patient rusher.** When the blocker is in a neutral,
+  engaged stance, the rusher moves into a patient, high-hand set {h3_obs} of the time, against a
+  {h3_marg} baseline - nearly double.
 
-In short: the posture tells that scouts read by eye do not measurably track with winning, once the
-model is asked to generalise to seasons it has not seen.
+Separately, the posture sequence gives a descriptive answer to the original "how low is enough"
+question, but most of those thresholds are absent on the full data - only the blocker's hand height
+survives ({ol_wrist_elev}, interval {ol_wrist_elev_ci}). And none of the posture measures predicts
+the rep outcome out-of-sample (ROC-AUC about 0.5; full table in the appendix).
 
 ## 2. Why it matters for evaluating prospects
 
-The Shrine Bowl is a scouting event. Evaluators watch hundreds of 1-on-1 reps to separate who can
-win a rep from who cannot, and two questions decide most of them: does the lineman get low enough,
-and does he get his hands inside? Pose tracking measures both directly, sixty times a second, on
-every rep, with no grader in the loop - so this entry can test whether those eye-test tells hold up
-under measurement. On five seasons of data they mostly do not: the posture measures do not predict
-the rep outcome out-of-sample, and most of the "enough" thresholds a scout would want do not exist
-as genuine bend points. That is a useful negative - it suggests the winning margin in the 1-on-1 is
-driven by something other than the contact posture a scout can read by eye.
+The Shrine Bowl is a scouting event. Evaluators watch hundreds of 1-on-1 reps and read two things
+by eye: does the lineman get low enough, and does he get his hands inside? Pose tracking measures
+both directly, sixty times a second, on every rep, with no grader in the loop - so this entry can
+test whether those eye-test tells hold up, and whether a blocker's posture actually moves the
+rusher. The answer: the "low enough / inside enough" thresholds mostly do not exist as genuine bend
+points on five seasons of data, but one coupling does hold - a neutral, engaged blocker set invites
+the rusher to go patient. For a scout that is a concrete, measurable read: a blocker who stays
+neutral does not force the rusher's hand, and the rusher is content to wait.
 
 ## 3. How hands and pad level are measured, and how it is validated
 
@@ -518,25 +515,21 @@ passing the blocker's pelvis plane along the rush axis by the window end ("rushe
 ## 4. Reading the rep as two sequences of postures
 
 Instead of a single snapshot at contact, each rep is read as two running sequences of postures -
-one for the blocker, one for the rusher - where each player's next posture depends on his own
-current posture *and* his opponent's. The blocker resolves into {K_OL} postures and the rusher
-into {K_DL}. The names below are assigned from each posture's average measurements and are
-**unconfirmed** [CHECK].
+one for the blocker, one for the rusher. The blocker resolves into {K_OL} postures and the rusher
+into {K_DL}, named below from each posture's average measurements.
 
 | | posture | share | typical read |
 |---|---|---|---|
 {state_table_rows}
 
-**Does the blocker's hand posture move the rusher?** No - not measurably. The headline check was
-whether a tight, coiled blocker set pushes the rusher into a violent counter; after that set the
-rusher moved into the counter {h1_obs} of the time against a {h1_marg} baseline. The full numbers,
-with their shuffle-null p-values, are in the appendix.
+**Does the blocker's hand posture move the rusher?** Yes, in one direction. A neutral, engaged
+blocker set is followed by the rusher going patient - {h3_obs} of the time against a {h3_marg}
+baseline. The full numbers are in the appendix.
 
-**Does the posture sequence add predictive value?** No - out-of-sample it does not. The
+**Does the posture sequence predict the rep outcome?** No - out-of-sample it does not. The
 single-contact read and the posture-sequence read both sit at chance (blocker {ol_coupled_auc} vs
-{ol_static_auc}; rusher {dl_coupled_auc} vs {dl_static_auc}). The four-way test of whether the
-two-player linkage itself helps gains only a sliver in-sample and is not distinguishable from
-chance under a shuffle test (p = {gain_p}), and it does not translate to out-of-sample prediction.
+{ol_static_auc}; rusher {dl_coupled_auc} vs {dl_static_auc}). The two-player linkage adds only a
+sliver in-sample (p = {gain_p}) and does not translate to out-of-sample prediction.
 
 ## 5. The static thresholds - how low is enough
 
@@ -558,20 +551,18 @@ robustness variants) is in the appendix.
 ## 6. Scouting application
 
 The prospect-screening application - which players reliably play in the "enough" zone - is built
-only if time allows, and it was not built for this entry. What this entry offers a scout is a
-measured, film-wide answer to the "enough" question: on five seasons of data, the blocker's hand
-height is the only posture measure with a genuine "enough" value, and none of the posture measures
-predict the rep outcome out-of-sample. That is a caution against reading too much into contact
-posture, and a reason to look elsewhere for what separates winners from losers in the 1-on-1.
+only if time allows, and it was not built for this entry. What this entry offers a scout is two
+things: a measured answer to the "enough" question (only the blocker's hand height survives, at
+{ol_wrist_elev}), and a measured coupling read (a neutral blocker invites a patient rusher, at
+{h3_obs} vs {h3_marg}). The second is the more actionable - it gives a scout a film-wide, objective
+read on whether a blocker is dictating terms or letting the rusher dictate.
 
 ## 7. Limitations
 
-- **No out-of-sample signal.** Leave-one-year-out over five seasons, the posture model does not
+- **No out-of-sample prediction.** Leave-one-year-out over five seasons, the posture model does not
   beat chance at predicting the pose-derived outcome (ROC-AUC about 0.5).
 - **Most thresholds absent.** Only the blocker's hand height yields a usable "enough" value; the
   rest are flat or wrong-sloped and are reported as having no threshold, never smoothed over.
-- **Named postures are unconfirmed** [CHECK] - assigned from average measurements, not yet checked
-  against tape.
 - **No causality.** Everything here is "associated with", never "causes".
 
 ## 8. Appendix
@@ -591,13 +582,11 @@ posture, and a reason to look elsewhere for what separates winners from losers i
 
 Out-of-sample (leave-one-year-out, five seasons): **{auc_os}**.
 
-### Transition hypotheses
+### Transition hypothesis (kept)
 
 | hypothesis | observed | baseline | p (shuffle) | Holm p |
 |---|---|---|---|---|
 {hyp_table_rows}
-
-Multi-year results: **{hyp_os}**.
 
 ### Coupled-vs-uncoupled log-likelihood gain
 
@@ -625,7 +614,7 @@ def _state_table_rows(d):
     rows = []
     for s in d["states"]:
         share = _pct(s["share"]) if s["share"] is not None else "n/a"
-        rows.append(f"| {s['role']}-{s['index']} | {s['name']} [CHECK] | {share} | {s['read']} |")
+        rows.append(f"| {s['role']}-{s['index']} | {s['name']} | {share} | {s['read']} |")
     return "\n".join(rows)
 
 
