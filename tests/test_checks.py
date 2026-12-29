@@ -3847,6 +3847,52 @@ class TestPlantedCoupling(unittest.TestCase):
         self.assertLess(best[0], 0.1, f"planted coupling not recovered: mean err = {best[0]:.4f}")
 
 
+class TestCanonicalStateOrdering(unittest.TestCase):
+    """State identity is pinned by a role-specific reference feature (label-switch fix)."""
+
+    def test_ol_permutation_is_elbow_angle_descending(self):
+        m = _load_f05()
+        n = len(m.ROLE_FEATURES["OL"])
+        mu = np.zeros((3, n))
+        mu[:, 0] = [110.0, 85.0, 67.0]   # extended, neutral, coiled
+        mu[:, 1] = [113.0, 87.0, 69.0]
+        perm = m.canonical_state_permutation(mu, np.zeros(n), np.ones(n), "OL")
+        self.assertEqual(perm.tolist(), [0, 1, 2])   # most-extended (largest angle) = index 0
+
+    def test_dl_permutation_is_wrist_elevation_descending(self):
+        m = _load_f05()
+        n = len(m.ROLE_FEATURES["DL"])
+        mu = np.zeros((4, n))
+        elev = [-0.28, -0.997, -0.344, -0.735]   # active, loaded, patient, violent
+        mu[:, 0] = elev
+        mu[:, 1] = elev
+        mu[:, 4] = [3.25, 2.42, 1.62, 5.21]     # wrist speed (tiebreak)
+        perm = m.canonical_state_permutation(mu, np.zeros(n), np.ones(n), "DL")
+        # highest hands first: active(-0.28), patient(-0.344), violent(-0.735), loaded(-0.997)
+        self.assertEqual(perm.tolist(), [0, 2, 3, 1])
+
+    def test_canonicalize_is_label_switch_invariant(self):
+        m = _load_f05()
+        rng = np.random.default_rng(0)
+        n = len(m.ROLE_FEATURES["DL"])
+        mu = np.zeros((4, n))
+        elev = [-0.28, -0.997, -0.344, -0.735]
+        mu[:, 0] = elev
+        mu[:, 1] = elev
+        mu[:, 4] = [3.25, 2.42, 1.62, 5.21]
+        model = {"mu": mu.copy(), "var": np.ones((4, n)),
+                 "T": np.arange(16.0).reshape(4, 4), "start": np.array([.1, .2, .3, .4]),
+                 "ll": -1.0}
+        canon, _ = m.canonicalize_single(model, np.zeros(n), np.ones(n), "DL")
+        for _ in range(5):
+            p = rng.permutation(4)
+            permuted = m.reorder_single_model(model, p)
+            recanon, _ = m.canonicalize_single(permuted, np.zeros(n), np.ones(n), "DL")
+            self.assertTrue(np.allclose(recanon["mu"], canon["mu"]))
+            self.assertTrue(np.allclose(recanon["T"], canon["T"]))
+            self.assertTrue(np.allclose(recanon["start"], canon["start"]))
+
+
 class TestPhase4(unittest.TestCase):
 
     def test_single_chain_recovers_planted_gaussian(self):

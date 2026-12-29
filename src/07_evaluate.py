@@ -39,10 +39,15 @@ WINDOW_BINS = (0, 1, 2, 3)          # [contact, contact + 0.4 s): 100 ms bins 0.
 STATIC_OWN = ["trunk_lean", "knee", "hip", "elbow", "wrist_elev", "punch_asymmetry", "balance"]
 STATIC_OPP = ["opp_trunk_lean", "opp_knee", "opp_hip", "opp_elbow", "opp_wrist_elev", "opp_balance"]
 # The three pre-registered hypotheses: (ol_state, dl_state) -> "DL more likely to enter dl_state".
+# Indices are CANONICAL (pinned) state identities, not raw EM indices:
+#   OL (mean elbow angle desc):  0=extended punch, 1=neutral/engaged, 2=tight/coiled set.
+#   DL (mean wrist elev desc):   0=high-hand active, 1=high-hand set/patient,
+#                                2=low-hand violent counter, 3=low-hand loaded.
+# The single-chain fits are reordered to this scheme in main() via f05.canonicalize_single.
 HYPOTHESES = [
-    {"id": "H1", "ol_state": 2, "dl_state": 3},   # tight/coiled set -> low-hand violent counter
+    {"id": "H1", "ol_state": 2, "dl_state": 2},   # tight/coiled set -> low-hand violent counter
     {"id": "H2", "ol_state": 0, "dl_state": 0},   # extended punch -> high-hand active
-    {"id": "H3", "ol_state": 1, "dl_state": 2},   # neutral/engaged -> high-hand set/patient
+    {"id": "H3", "ol_state": 1, "dl_state": 1},   # neutral/engaged -> high-hand set/patient
 ]
 
 
@@ -702,6 +707,10 @@ def main():
     dl_scaled, dl_mean, dl_std = f05.zscore(dl_seqs)
     sc_ol, _, _, _ = f05.fit_single_multi(ol_scaled, K_OL)
     sc_dl, _, _, _ = f05.fit_single_multi(dl_scaled, K_DL)
+    # Pin the (otherwise unlabeled) state identity so the transition-hypothesis indices
+    # are stable across runs / data states (the EM may emit postures in a different order).
+    sc_ol, _perm_ol = f05.canonicalize_single(sc_ol, ol_mean, ol_std, "OL")
+    sc_dl, _perm_dl = f05.canonicalize_single(sc_dl, dl_mean, dl_std, "DL")
     ol_argmax = single_chain_argmax(ol_scaled, sc_ol)
     dl_argmax = single_chain_argmax(dl_scaled, sc_dl)
     entry, trans, n_obs = conditional_dl_entry_rates(ol_argmax, dl_argmax, K_OL, K_DL)

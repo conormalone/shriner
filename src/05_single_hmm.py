@@ -427,6 +427,71 @@ def score_single(obs_list, model):
     return total_ll / max(total_T, 1)
 
 
+# ----------------------------------------------------------------------------------
+# Canonical state ordering (pin the otherwise-unlabeled EM state identity)
+# ----------------------------------------------------------------------------------
+# The HMM states are unlabeled: the EM may emit the same postures in a different order
+# between runs (e.g. when more clips are added), so a raw index is not a stable identity
+# (observed as an OL neutral/coiled label-switch).  These helpers re-order each fitted
+# chain by a role-specific reference emission feature so that index 0 always names the
+# same posture, and the transition-hypothesis (ol_state, dl_state) indices stay stable.
+#
+#   OL: mean elbow angle (deg, 180 = straight arm), descending -> index 0 = most-extended
+#       arm ("extended punch"), ... last = most-flexed ("tight/coiled set").
+#   DL: mean wrist elevation (normalized by own shoulder width, negative = below shoulder
+#       mid), descending -> index 0 = highest hands; wrist speed breaks elevation ties.
+OL_REF_FEATURES = ("n3d_elbow_angle_left", "n3d_elbow_angle_right")
+DL_REF_FEATURES = ("n3d_wrist_elev_left", "n3d_wrist_elev_right")
+DL_TIE_FEATURE = "n3d_wrist_speed"
+
+
+def _raw_means(mu, scaler_mean, scaler_std):
+    """Reconstruct raw-space emission means from z-scored means + per-feature scaler."""
+    mu = np.asarray(mu, dtype=np.float64)
+    mean = np.asarray(scaler_mean, dtype=np.float64)
+    std = np.asarray(scaler_std, dtype=np.float64)
+    return mu * std + mean
+
+
+def canonical_state_permutation(mu, scaler_mean, scaler_std, role):
+    """Deterministic state permutation pinning a fitted chain's state identity.
+
+    Returns `perm` (int array) such that canonical state j is fitted state perm[j];
+    i.e. reordered arrays are `x[perm]`.
+    """
+    mu_raw = _raw_means(mu, scaler_mean, scaler_std)
+    K = mu_raw.shape[0]
+    if role == "OL":
+        cols = [ROLE_FEATURES["OL"].index(f) for f in OL_REF_FEATURES]
+        ref = mu_raw[:, cols].mean(axis=1)              # mean elbow angle
+        order = sorted(range(K), key=lambda k: -ref[k])  # most-extended = index 0
+    elif role == "DL":
+        elev = [ROLE_FEATURES["DL"].index(f) for f in DL_REF_FEATURES]
+        speed = ROLE_FEATURES["DL"].index(DL_TIE_FEATURE)
+        ref = mu_raw[:, elev].mean(axis=1)              # mean wrist elevation
+        spd = mu_raw[:, speed]                          # wrist speed (tiebreak)
+        order = sorted(range(K), key=lambda k: (-ref[k], -spd[k]))  # highest = index 0
+    else:
+        raise ValueError(f"unknown role {role!r}")
+    return np.asarray(order, dtype=np.int64)
+
+
+def reorder_single_model(model, perm):
+    """Return a copy of a single-chain model with its states reordered by `perm`."""
+    out = dict(model)
+    out["mu"] = np.asarray(model["mu"])[perm].copy()
+    out["var"] = np.asarray(model["var"])[perm].copy()
+    out["T"] = np.asarray(model["T"])[np.ix_(perm, perm)].copy()
+    out["start"] = np.asarray(model["start"])[perm].copy()
+    return out
+
+
+def canonicalize_single(model, scaler_mean, scaler_std, role):
+    """Reorder a single-chain model into canonical state order; returns (model, perm)."""
+    perm = canonical_state_permutation(model["mu"], scaler_mean, scaler_std, role)
+    return reorder_single_model(model, perm), perm
+
+
 def _decide_K(fits_by_k, ho, forced_k):
     """Pure K decision (TASK.md step 4). ho: K -> list of per-year held-out log-likelihoods.
 
@@ -578,6 +643,7 @@ def main():
         K = chosen[role]
         scaled, mean, std = zscore(seqs[role])
         best, fits, stability, dwell = fit_single_multi(scaled, K)
+        best, _perm = canonicalize_single(best, mean, std, role)  # pin state identity
         mu_raw = best["mu"] * std + mean
         var_raw = best["var"] * std * std
         # decode for share + dwell
