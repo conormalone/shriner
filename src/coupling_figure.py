@@ -14,12 +14,11 @@ pose_at_frame, canonicalize, _draw_pose, _draw_placeholder) but keyed to the CAN
 (post-pin) state NAMES so the labels stay correct even if the DL order in state_cards.md is
 re-ordered (the pin fix reorders DL states; see src/05_single_hmm.py canonicalize_single).
 
-Unlike body_model_figs.py (which takes the median bin of each state's dominant run), the
-representative frame here is chosen to MATCH the state's signature posture - the deepest
-elbow bend for the coiled blocker, the highest hands for the patient rusher, the lowest
-hands for the violent counter - so each stick figure actually reads as the named posture
-(deep bend / hands up / hands low).  The chosen clip, frame and a descriptive diagnostic
-(elbow angle or wrist elevation) are logged.
+Like body_model_figs.py, the representative frame for each state is the first example clip's
+median bin of its dominant run (the frame closest to that bin's centre), taken via
+body_model_figs.representative_frame - so the coiled / patient / counter skeletons here are
+the EXACT same frames body_model_states.png uses for those states.  The chosen clip, frame
+and a descriptive diagnostic (elbow angle or wrist elevation) are logged.
 
 Observed-vs-baseline percentages are read from outputs/numbers.json
 (evaluate.transition_rates.conditional_DL_entry_given_OL / marginal_DL_entry) using the
@@ -61,16 +60,6 @@ COUPLING_STATES = [
     {"key": "patient", "role": "DL", "name": "high-hand set / patient"},
     {"key": "counter", "role": "DL", "name": "low-hand violent counter"},
 ]
-
-# Signature-posture frame selection: (mode over the metric, metric)
-#   coiled  -> deepest elbow bend (min mean elbow angle)
-#   patient -> highest hands      (max mean wrist elevation)
-#   counter -> lowest hands       (min mean wrist elevation)
-_STEREOTYPE = {
-    "coiled":  ("min", "elbow"),
-    "patient": ("max", "wrist"),
-    "counter": ("min", "wrist"),
-}
 
 # Link-direction colours (patient invited = green; counter suppressed = red).
 _INVITE = "#2e7d32"
@@ -141,7 +130,7 @@ def _pct(x):
 
 
 # --------------------------------------------------------------------------------------
-# posture metrics (used for both frame selection and the reported diagnostic)
+# posture metrics (reported diagnostic only; frame selection is delegated to body_model_figs)
 # --------------------------------------------------------------------------------------
 
 def _elbow_angle(joints, side):
@@ -170,46 +159,6 @@ def _wrist_elev(joints, side):
         return None
     mid_up = (lsh[1] + rsh[1]) / 2.0
     return float((wr[1] - mid_up) / width)
-
-
-def _elbow_mean(joints):
-    vals = [v for v in (_elbow_angle(joints, "left"), _elbow_angle(joints, "right")) if v is not None]
-    return float(np.mean(vals)) if vals else None
-
-
-def _wrist_mean(joints):
-    vals = [v for v in (_wrist_elev(joints, "left"), _wrist_elev(joints, "right")) if v is not None]
-    return float(np.mean(vals)) if vals else None
-
-
-def _metric(joints, kind):
-    return _elbow_mean(joints) if kind == "elbow" else _wrist_mean(joints)
-
-
-def _better(mode, candidate, current):
-    if current is None:
-        return True
-    return (candidate < current) if mode == "min" else (candidate > current)
-
-
-def _stereotype_frame(bmf, df, clip, role, key):
-    """Return (frame_idx, metric_value) best matching the state's signature posture."""
-    mode, kind = _STEREOTYPE[key]
-    sub = df[(df.clip_id == clip) & (df.role == role)]
-    best, best_val = None, None
-    for fid in sorted(sub.frame_idx.unique()):
-        joints = bmf.pose_at_frame(df, clip, role, fid)
-        if not joints:
-            continue
-        cjoints, _ = bmf.canonicalize(joints)
-        if not cjoints:
-            continue
-        val = _metric(cjoints, kind)
-        if val is None:
-            continue
-        if _better(mode, val, best_val):
-            best, best_val = fid, val
-    return best, best_val
 
 
 def _diag(joints, role):
@@ -250,26 +199,22 @@ def render_coupling_figure(out_dir=None, art_dir=None, numbers_path=None):
     wanted = []
     for spec in COUPLING_STATES:
         s = _find_state(states, spec["role"], spec["name"])
-        examples = s["examples"] if (s and s["examples"]) else []
-        wanted.append((spec, examples))
+        ex = s["examples"][0] if (s and s["examples"]) else None
+        wanted.append((spec, ex))
 
-    clips = sorted({ex["clip"] for _, exs in wanted for ex in exs})
-    frames = {}   # key -> (clip, frame_idx, metric_val)
+    clips = sorted({ex["clip"] for _, ex in wanted if ex is not None})
+    frames = {}   # key -> (clip, frame_idx)
     load_error = None
     df = None
     if clips:
         try:
             df = bmf.load_3d_frames(clips, art_dir)
-            for spec, exs in wanted:
-                best = None
-                for ex in exs:
-                    fid, val = _stereotype_frame(bmf, df, ex["clip"], spec["role"], spec["key"])
-                    if fid is None:
-                        continue
-                    if best is None or _better(_STEREOTYPE[spec["key"]][0], val, best[2]):
-                        best = (ex["clip"], fid, val)
-                if best is not None:
-                    frames[spec["key"]] = best
+            for spec, ex in wanted:
+                if ex is None:
+                    continue
+                fid = bmf.representative_frame(df, ex["clip"], spec["role"], ex["lo"], ex["hi"])
+                if fid is not None:
+                    frames[spec["key"]] = (ex["clip"], fid)
         except FileNotFoundError as e:
             load_error = str(e)
             log(f"cannot load trajectories: {e}")
@@ -296,7 +241,7 @@ def render_coupling_figure(out_dir=None, art_dir=None, numbers_path=None):
             bmf._draw_placeholder(ax, title, "no example clip")
             status["missing"].append(spec["key"])
             return
-        clip, fid, _val = rec
+        clip, fid = rec
         joints = bmf.pose_at_frame(df, clip, spec["role"], fid)
         if not joints:
             bmf._draw_placeholder(ax, title, "pose all-NaN")
