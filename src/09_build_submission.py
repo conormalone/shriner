@@ -496,6 +496,28 @@ def _render_coupling_figure():
     return status
 
 
+def _render_q1_baseline_figure():
+    """Re-render Figure 1 (q1_baseline_proxy.png) via src/regenerate_q1_figure.py.
+
+    Runs the re-render before the figures are embedded so notebook 09 stays a single entry
+    point and the pose axes carry the current readable labels (wrist height / trunk lean)
+    with the old 'enough=...' annotation gone.  It rebuilds the plot from the saved
+    results only (numbers.json + q1_curves.parquet), never re-running the 04 analysis.  A
+    missing numbers.json / q1_curves.parquet is reported and the existing figure is kept
+    (or embeds as 'image missing'), never crashing the build.
+    """
+    import importlib.util
+    path = Path(__file__).resolve().parent / "regenerate_q1_figure.py"
+    spec = importlib.util.spec_from_file_location("regenerate_q1_figure", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    status = mod.regenerate_q1_figure(out_dir=OUT)
+    if status.get("n_rendered") == 0:
+        log("q1_baseline figure not re-rendered (numbers.json / q1_curves.parquet "
+            "unavailable); embedding the existing figure")
+    return status
+
+
 # --------------------------------------------------------------------------------------
 # Narrative (markdown source, interpolated)
 # --------------------------------------------------------------------------------------
@@ -746,6 +768,7 @@ def main():
     t0 = time.time()
 
     numbers = _load_numbers()
+    _render_q1_baseline_figure()
     _render_body_models()
     _render_coupling_figure()
     d = build_data(numbers)
