@@ -618,12 +618,27 @@ robustness variants) is in the appendix.
 
 ## 6. Scouting application
 
-The prospect-screening application - which players reliably play in the "enough" zone - is built
-only if time allows, and it was not built for this entry. What this entry offers a scout is two
-things: a measured answer to the "enough" question (only the blocker's hand height survives, at
-{ol_wrist_elev}), and a measured coupling read (a coiled blocker invites a patient rusher, at
-{coiled_patient_obs} vs {coiled_patient_marg}). The second is the more actionable - it gives a scout
-a film-wide, objective read on whether a blocker is dictating terms or letting the rusher dictate.
+The Shrine Bowl exists to help evaluators separate the linemen who can win a rep from those who
+cannot. This entry gives a scout two reads he can take to film, both measured objectively, sixty
+times a second, with no grader in the loop.
+
+- **A benchmark for "low enough".** The blocker's hand height is the one posture measure with a
+  genuine bend point on five seasons of data: the win-rate payoff from dropping the hands lower
+  flattens at about {ol_wrist_elev} normalised wrist height (interval {ol_wrist_elev_ci}). That is a
+  film-wide, player-normalised "hands at or below the shoulder line" line a scout can drop onto any
+  rep.
+
+- **A read on who is dictating terms.** The one posture-to-posture link that survives is the more
+  useful of the two. A tight, coiled blocker set is followed by the rusher going patient
+  {coiled_patient_obs} of the time (vs {coiled_patient_marg} baseline) and going into a violent
+  counter only {coiled_counter_obs} (vs {coiled_counter_marg}). Read plainly: a coiled blocker does
+  not force the rusher's hand - the rusher is comfortable waiting. That gives a scout an objective,
+  film-wide way to ask whether a blocker is dictating terms or letting the rusher dictate, which is
+  the kind of "does he set the terms of the rep" judgement that is hard to make by eye at full speed.
+
+The honest caveat carries through: these are descriptive, not predictive - they describe how a rep
+unfolds and what a coiled set tends to provoke, not who wins. For evaluating a prospect's technique
+that is still useful; it just should not be read as a win-probability model.
 
 ## 7. Limitations
 
