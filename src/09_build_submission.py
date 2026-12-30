@@ -156,22 +156,23 @@ def _states(numbers):
             name = STATE_NAME_FALLBACK.get((role, i), f"state {i}")
             share = None
             dwell = None
-            if parsed and role in parsed and i < len(parsed[role]):
+            # canonical (full-data) shares from 07's qc_notes take precedence over the
+            # possibly-stale state_cards.md (the pin fix reorders DL states, so the
+            # state_cards.md DL order may be old).
+            if role in shares and i < len(shares[role]):
+                share = shares[role][i]
+            if share is None and parsed and role in parsed and i < len(parsed[role]):
                 rec = parsed[role][i]
-                name = rec.get("name") or name
                 share = rec.get("share")
                 if share is not None:
-                    share = share / 100.0  # state_cards.md reports percent
+                    share = share / 100.0
                 dwell = rec.get("dwell")
-            if share is None and role in shares and i < len(shares[role]):
-                share = shares[role][i]  # already a fraction
             states.append({
                 "role": role, "index": i, "name": name,
                 "share": share, "dwell": dwell,
                 "read": STATE_READ_FALLBACK.get((role, i), ""),
             })
     return states
-
 
 def _q1_headline(numbers):
     """Headline Q1 'enough' values (n3d, contact, unadjusted marginal-gain)."""
