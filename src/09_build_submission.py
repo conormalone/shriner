@@ -423,6 +423,9 @@ def _figures():
          "title": "Static contact baseline (own-player pose): win rate by posture at contact"},
         {"key": "body_model_states", "file": "body_model_states.png",
          "title": "Representative 26-joint 3D pose for each HMM posture (one example per state)"},
+        {"key": "coupling_figure", "file": "coupling_figure.png",
+         "title": "The one coupling that holds: a coiled blocker set invites a patient rusher "
+                  "and suppresses the violent counter (26-joint postures, observed vs baseline)"},
     ]
 
 
@@ -470,6 +473,25 @@ def _render_body_models():
     status = mod.render_body_models(out_dir=OUT, art_dir=ART)
     if status.get("n_rendered") == 0:
         log("body-model figure not rendered (no examples / trajectories unavailable); "
+            "submission will show the figure as missing")
+    return status
+
+
+def _render_coupling_figure():
+    """Generate the coupling figure via src/coupling_figure.py (idempotent, non-fatal).
+
+    Runs the renderer before the figures are embedded so notebook 09 stays a single entry
+    point.  A missing artifacts file or numbers.json is reported and the figure embeds as
+    'image missing' / 'n/a' rather than crashing the build.
+    """
+    import importlib.util
+    path = Path(__file__).resolve().parent / "coupling_figure.py"
+    spec = importlib.util.spec_from_file_location("coupling_figure", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    status = mod.render_coupling_figure(out_dir=OUT, art_dir=ART)
+    if status.get("n_rendered") == 0:
+        log("coupling figure not rendered (no examples / trajectories unavailable); "
             "submission will show the figure as missing")
     return status
 
@@ -547,6 +569,8 @@ into {K_DL}, named below from each posture's average measurements.
 set is followed by the rusher going patient - {coiled_patient_obs} of the time against a
 {coiled_patient_marg} baseline, and going into a violent counter only {coiled_counter_obs} (vs
 {coiled_counter_marg}).
+
+[[FIG:coupling_figure]]
 
 **Does the posture sequence predict the rep outcome?** No - out-of-sample it does not. The
 single-contact read and the posture-sequence read both sit at chance (blocker {ol_coupled_auc} vs
@@ -723,6 +747,7 @@ def main():
 
     numbers = _load_numbers()
     _render_body_models()
+    _render_coupling_figure()
     d = build_data(numbers)
     md, html_inner, n_words = render(d)
 
