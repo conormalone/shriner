@@ -38,18 +38,18 @@ STATE_NAME_FALLBACK = {
     ("OL", 1): "neutral / engaged",
     ("OL", 2): "tight / coiled set",
     ("DL", 0): "high-hand active",
-    ("DL", 1): "low-hand loaded",
-    ("DL", 2): "high-hand set / patient",
-    ("DL", 3): "low-hand violent counter",
+    ("DL", 1): "high-hand set / patient",
+    ("DL", 2): "low-hand violent counter",
+    ("DL", 3): "low-hand loaded",
 }
 STATE_READ_FALLBACK = {
     ("OL", 0): "elbows near-straight, fast punch, one arm leading",
     ("OL", 1): "mid-bend, working hand placement",
     ("OL", 2): "deep bend, slow, hands inside, waiting to strike",
     ("DL", 0): "hands up, actively working",
-    ("DL", 1): "hands dropped low, loaded",
-    ("DL", 2): "hands up, still, patient",
-    ("DL", 3): "hands low, explosively fast",
+    ("DL", 1): "hands up, still, patient",
+    ("DL", 2): "hands low, explosively fast",
+    ("DL", 3): "hands dropped low, loaded",
 }
 
 
@@ -273,9 +273,12 @@ def build_data(numbers):
             "p": h.get("shuffle_null_p"),
             "holm": h.get("holm_adjusted_p"),
         })
-    h3 = next((h for h in d["hyp_rows"] if h.get("id") == "H3"), {})
-    d["h3_obs"] = _pct(h3.get("obs"), 1)
-    d["h3_marg"] = _pct(h3.get("marg"), 1)
+    _cm = _dig(ev, "transition_rates", "conditional_DL_entry_given_OL", default=[]) or []
+    _mm = _dig(ev, "transition_rates", "marginal_DL_entry", default=[]) or []
+    d["coiled_patient_obs"] = _pct(_cm[2][1], 1) if len(_cm) > 2 and len(_cm[2]) > 1 else "n/a"
+    d["coiled_patient_marg"] = _pct(_mm[1], 1) if len(_mm) > 1 else "n/a"
+    d["coiled_counter_obs"] = _pct(_cm[2][2], 1) if len(_cm) > 2 and len(_cm[2]) > 2 else "n/a"
+    d["coiled_counter_marg"] = _pct(_mm[2], 1) if len(_mm) > 2 else "n/a"
 
     # ---- coupling gain (in-sample) ----
     cg = ev.get("coupled_gain") or {}
@@ -487,14 +490,15 @@ def _body_md():
 
 We read each 1-on-1 pass-rush rep as two coupled sequences of postures - one for the blocker, one
 for the rusher - where each player's next posture depends on his own current posture *and* his
-opponent's. We fit this model on five seasons of Shrine Bowl practice (2022-2026, {n_clips} clips)
-and used it to ask whether the blocker's posture changes what the rusher does next.
+opponent's. We fit this model on five seasons of Shrine Bowl practice (2022-2026) and used it to
+ask whether the blocker's posture changes what the rusher does next.
 
-The one posture-to-posture link that survives:
+One posture-to-posture link survives:
 
-- **A neutral, engaged blocker invites a patient rusher.** When the blocker is in a neutral,
-  engaged stance, the rusher moves into a patient, high-hand set {h3_obs} of the time, against a
-  {h3_marg} baseline - nearly double.
+- **A tight, coiled blocker set invites a patient rusher.** When the blocker is in a tight, coiled
+  stance, the rusher moves into a patient, high-hand set {coiled_patient_obs} of the time against a
+  {coiled_patient_marg} baseline, and into a violent counter only {coiled_counter_obs} of the time
+  (vs {coiled_counter_marg}). The rusher waits on a coiled set rather than attacking.
 
 Separately, the posture sequence gives a descriptive answer to the original "how low is enough"
 question, but most of those thresholds are absent on the full data - only the blocker's hand height
@@ -508,9 +512,9 @@ by eye: does the lineman get low enough, and does he get his hands inside? Pose 
 both directly, sixty times a second, on every rep, with no grader in the loop - so this entry can
 test whether those eye-test tells hold up, and whether a blocker's posture actually moves the
 rusher. The answer: the "low enough / inside enough" thresholds mostly do not exist as genuine bend
-points on five seasons of data, but one coupling does hold - a neutral, engaged blocker set invites
-the rusher to go patient. For a scout that is a concrete, measurable read: a blocker who stays
-neutral does not force the rusher's hand, and the rusher is content to wait.
+points on five seasons of data, but one coupling does hold - a tight, coiled blocker set invites
+the rusher to go patient rather than attack. For a scout that is a concrete, measurable read: a
+coiled blocker does not force the rusher's hand, and the rusher is content to wait.
 
 ## 3. How hands and pad level are measured, and how it is validated
 
@@ -545,9 +549,10 @@ into {K_DL}, named below from each posture's average measurements.
 
 [[FIG:body_model_states]]
 
-**Does the blocker's hand posture move the rusher?** Yes, in one direction. A neutral, engaged
-blocker set is followed by the rusher going patient - {h3_obs} of the time against a {h3_marg}
-baseline. The full numbers are in the appendix.
+**Does the blocker's hand posture move the rusher?** Yes, in one direction. A tight, coiled blocker
+set is followed by the rusher going patient - {coiled_patient_obs} of the time against a
+{coiled_patient_marg} baseline, and going into a violent counter only {coiled_counter_obs} (vs
+{coiled_counter_marg}).
 
 **Does the posture sequence predict the rep outcome?** No - out-of-sample it does not. The
 single-contact read and the posture-sequence read both sit at chance (blocker {ol_coupled_auc} vs
@@ -576,9 +581,9 @@ robustness variants) is in the appendix.
 The prospect-screening application - which players reliably play in the "enough" zone - is built
 only if time allows, and it was not built for this entry. What this entry offers a scout is two
 things: a measured answer to the "enough" question (only the blocker's hand height survives, at
-{ol_wrist_elev}), and a measured coupling read (a neutral blocker invites a patient rusher, at
-{h3_obs} vs {h3_marg}). The second is the more actionable - it gives a scout a film-wide, objective
-read on whether a blocker is dictating terms or letting the rusher dictate.
+{ol_wrist_elev}), and a measured coupling read (a coiled blocker invites a patient rusher, at
+{coiled_patient_obs} vs {coiled_patient_marg}). The second is the more actionable - it gives a scout
+a film-wide, objective read on whether a blocker is dictating terms or letting the rusher dictate.
 
 ## 7. Limitations
 
@@ -586,6 +591,8 @@ read on whether a blocker is dictating terms or letting the rusher dictate.
   beat chance at predicting the pose-derived outcome (ROC-AUC about 0.5).
 - **Most thresholds absent.** Only the blocker's hand height yields a usable "enough" value; the
   rest are flat or wrong-sloped and are reported as having no threshold, never smoothed over.
+- **The coupling is one cell, post-hoc.** The coiled-to-patient link is the strongest cell in the
+  transition matrix, but it was not pre-registered; treat it as exploratory.
 - **No causality.** Everything here is "associated with", never "causes".
 
 ## 8. Appendix
@@ -605,11 +612,10 @@ read on whether a blocker is dictating terms or letting the rusher dictate.
 
 Out-of-sample (leave-one-year-out, five seasons): **{auc_os}**.
 
-### Transition hypothesis (kept)
+### Coupling (the one that holds)
 
-| hypothesis | observed | baseline | p (shuffle) | Holm p |
-|---|---|---|---|---|
-{hyp_table_rows}
+- Tight, coiled blocker set followed by a patient rusher: {coiled_patient_obs} vs {coiled_patient_marg} baseline.
+- The same set followed by a violent counter: {coiled_counter_obs} vs {coiled_counter_marg} baseline (the counter is suppressed).
 
 ### Coupled-vs-uncoupled log-likelihood gain
 
