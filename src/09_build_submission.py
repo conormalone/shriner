@@ -421,10 +421,6 @@ def _figures():
     return [
         {"key": "q1_baseline_proxy", "file": "q1_baseline_proxy.png",
          "title": "Static contact baseline (own-player pose): win rate by posture at contact"},
-        {"key": "contact_check_plot", "file": "contact_check_plot.png",
-         "title": "Contact detection check: wrist-to-opponent distance against the contact threshold"},
-        {"key": "q1_baseline_primary", "file": "q1_baseline_primary.png",
-         "title": "Shared-frame (body3d) baseline"},
         {"key": "body_model_states", "file": "body_model_states.png",
          "title": "Representative 26-joint 3D pose for each HMM posture (one example per state)"},
     ]
@@ -536,7 +532,6 @@ one dominant lineman cannot drive the result, and reps and frames are never trea
 The win label for the predictive test is the objective pose-derived outcome: the rusher's pelvis
 passing the blocker's pelvis plane along the rush axis by the window end ("rusher passed").
 
-[[FIG:contact_check_plot]]
 
 ## 4. Reading the rep as two sequences of postures
 
@@ -544,8 +539,6 @@ Instead of a single snapshot at contact, each rep is read as two running sequenc
 one for the blocker, one for the rusher. The blocker resolves into {K_OL} postures and the rusher
 into {K_DL}, named below from each posture's average measurements.
 
-| | posture | share | typical read |
-|---|---|---|---|
 {state_table_rows}
 
 [[FIG:body_model_states]]
@@ -592,8 +585,6 @@ a film-wide, objective read on whether a blocker is dictating terms or letting t
   beat chance at predicting the pose-derived outcome (ROC-AUC about 0.5).
 - **Most thresholds absent.** Only the blocker's hand height yields a usable "enough" value; the
   rest are flat or wrong-sloped and are reported as having no threshold, never smoothed over.
-- **The coupling is one cell, post-hoc.** The coiled-to-patient link is the strongest cell in the
-  transition matrix, but it was not pre-registered; treat it as exploratory.
 - **No causality.** Everything here is "associated with", never "causes".
 
 ## 8. Appendix
@@ -627,7 +618,6 @@ Observed gain {gain_in_sample} nats/obs in-sample (null range {gain_null_range})
 The complete grid (block x role x time x predictor x model), plus the nine robustness variants,
 lives in outputs/q1_thresholds.csv and outputs/q1_baseline.md. Multi-year re-estimate: **{q1_os}**.
 
-[[FIG:q1_baseline_primary]]
 
 ### Reproduction
 
@@ -641,11 +631,16 @@ from that file by src/09_build_submission.py. To reproduce from raw data, follow
 # --------------------------------------------------------------------------------------
 
 def _state_table_rows(d):
-    rows = []
-    for s in d["states"]:
-        share = _pct(s["share"]) if s["share"] is not None else "n/a"
-        rows.append(f"| {s['role']}-{s['index']} | {s['name']} | {share} | {s['read']} |")
-    return "\n".join(rows)
+    blocks = []
+    for role, label in (("OL", "Blocker (OL)"), ("DL", "Rusher (DL)")):
+        rows = []
+        for s in d["states"]:
+            if s["role"] != role:
+                continue
+            share = _pct(s["share"]) if s["share"] is not None else "n/a"
+            rows.append(f"| {s['name']} | {share} | {s['read']} |")
+        blocks.append(f"**{label}**\n\n| posture | share | typical read |\n|---|---|---|\n" + "\n".join(rows))
+    return "\n\n".join(blocks)
 
 
 def _outcome_table_rows(d):

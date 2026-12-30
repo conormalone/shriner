@@ -93,6 +93,19 @@ HEADLINE = {
     "n3d": ["trunk_lean", "wrist_elev", "elbow", "knee"],
 }
 SURFACE_PAIR = {"b3d": ("pad_adv", "inside_offset"), "n3d": ("trunk_lean", "wrist_elev")}
+PREDICTOR_LABELS = {
+    "wrist_elev": "wrist height",
+    "elbow": "elbow angle",
+    "trunk_lean": "trunk lean",
+    "knee": "knee bend",
+    "pad_adv": "pad advantage",
+    "inside_offset": "hand inside",
+    "pad_level": "pad level",
+    "hand_width": "hand width",
+}
+
+def _pname(pred):
+    return PREDICTOR_LABELS.get(pred, pred)
 COVARIATES = {
     "b3d": ["opp_pad_level", "opp_trunk_lean", "opp_knee", "opp_hip", "opp_elbow",
             "opp_wrist_elev", "opp_balance"],
@@ -2078,7 +2091,7 @@ def make_plot(block, analysis_block, path):
         for pi, pred in enumerate((x1n, x2n)):
             ax = axes[ri][pi]
             qb = (cell.get("quintiles") or {}).get(pred) or {}
-            title = (f"{block} {role} {TIME_BINS[0]}: quintile win rate — {pred}\n"
+            title = (f"{block} {role} {TIME_BINS[0]}: win rate by {_pname(pred)}\n"
                      f"n_rows={qb.get('n_rows', 0)} n_events={qb.get('n_events')}")
             if qb.get("status") != "ok" or not qb.get("bins"):
                 _panel_na(ax, qb.get("reason") or "no bins", title)
@@ -2106,7 +2119,7 @@ def make_plot(block, analysis_block, path):
 
         ax = axes[ri][2]
         sf = cell.get("surfaces") or {}
-        stitle = (f"{block} {role} {TIME_BINS[0]}: surface {x1n} (x) x {x2n} (y)\n"
+        stitle = (f"{block} {role} {TIME_BINS[0]}: surface {_pname(x1n)} (x) x {_pname(x2n)} (y)\n"
                   f"n_rows={sf.get('n_rows', 0)} cells={sf.get('n_cells', 0)} "
                   f"empty={sf.get('n_empty_cells', 0)}")
         if sf.get("status") != "ok" or not sf.get("cells"):
@@ -2133,8 +2146,8 @@ def make_plot(block, analysis_block, path):
             ax.set_xticklabels([f"i={i}" for i in range(nb1)], fontsize=7)
             ax.set_yticks(range(nb2))
             ax.set_yticklabels([f"j={j}" for j in range(nb2)], fontsize=7)
-            ax.set_xlabel(f"{x1n} tercile (i)", fontsize=8)
-            ax.set_ylabel(f"{x2n} tercile (j)", fontsize=8)
+            ax.set_xlabel(f"{_pname(x1n)} tercile (i)", fontsize=8)
+            ax.set_ylabel(f"{_pname(x2n)} tercile (j)", fontsize=8)
             ax.set_title(stitle, fontsize=9)
             fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
 
@@ -2144,7 +2157,7 @@ def make_plot(block, analysis_block, path):
             if c.get("predictor") == x1n and c.get("model") == "marginal_spline":
                 cv = c
         mg = ((cell.get("models") or {}).get(x1n) or {}).get("marginal_spline") or {}
-        ctitle = (f"{block} {role} {TIME_BINS[0]}: spline curve — {x1n}\n"
+        ctitle = (f"{block} {role} {TIME_BINS[0]}: spline curve — {_pname(x1n)}\n"
                   f"n_rows={mg.get('n_rows')} n_events={mg.get('n_events')}")
         if cv is None:
             _panel_na(ax, mg.get("reason") or "curve not available", ctitle)
@@ -2153,7 +2166,7 @@ def make_plot(block, analysis_block, path):
             gp = np.asarray(cv["p"], dtype=np.float64)
             ax.plot(gx, gp, color="tab:blue", lw=1.6)
             ax.set_ylim(0.0, 1.05)
-            ax.set_xlabel(x1n, fontsize=8)
+            ax.set_xlabel(_pname(x1n), fontsize=8)
             ax.set_ylabel("p(win)", fontsize=8)
             if mg.get("status") == "ok" and mg.get("enough") is not None:
                 e = float(mg["enough"])
@@ -2163,9 +2176,7 @@ def make_plot(block, analysis_block, path):
                 step = float(mg.get("step") or 0.0)
                 e2 = min(e + step, float(gx.max()))
                 ax.plot([e, e2], [pe, pe], color="tab:red", lw=2.0, alpha=0.6)
-                ax.text(e, pe,
-                        f" enough={e:.4f}\n step={step:.2f}, gain<0.01",
-                        fontsize=7, color="tab:red", va="bottom")
+
             else:
                 ax.text(0.5, 0.5, f"{mg.get('status')}: {mg.get('reason')}", fontsize=7,
                         ha="center", va="center", transform=ax.transAxes)
