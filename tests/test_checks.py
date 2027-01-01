@@ -2702,12 +2702,13 @@ else:
 
     @staticmethod
     def _src_scripts():
-        """The five numbered pipeline scripts (the helper module is not a script)."""
+        """The numbered pipeline scripts (helper modules are not scripts)."""
         scripts = sorted(p for p in (REPO / "src").glob("*.py") if p.name[0].isdigit())
         names = [p.name for p in scripts]
         for expected in ("00_canonicalize.py", "01_audit.py", "02_preprocess.py",
                          "03_features.py", "04_q1_baseline.py", "05_single_hmm.py",
-                         "06_chmm.py", "07_evaluate.py", "09_build_submission.py"):
+                         "06_chmm.py", "07_evaluate.py", "08_scouting.py",
+                         "09_build_submission.py", "10_timing_check.py"):
             assert expected in names, f"missing src/{expected}"
         assert (REPO / "src" / "analysis_population.py").is_file(), "missing analysis_population.py"
         return scripts
@@ -2718,7 +2719,7 @@ else:
 
     def test_all_src_import_without_resource(self):
         scripts = self._all_src_modules()
-        self.assertEqual(len(self._src_scripts()), 9, [p.name for p in self._src_scripts()])
+        self.assertEqual(len(self._src_scripts()), 11, [p.name for p in self._src_scripts()])
         driver = self.BLOCK_RESOURCE + "\nrunpy.run_path(sys.argv[1], run_name=\"not_main\")\n"
         for script in scripts:
             with self.subTest(script=script.name):
@@ -2844,7 +2845,7 @@ print("RESULT " + json.dumps({
 
     def test_all_notebooks_windows_safe_tokens(self):
         nbs = sorted((REPO / "notebooks").glob("*.ipynb"))
-        self.assertEqual(len(nbs), 8, [p.name for p in nbs])
+        self.assertEqual(len(nbs), 9, [p.name for p in nbs])
         for path in nbs:
             nb = json.loads(path.read_text(encoding="utf-8"))
             code = ["".join(c.get("source", [])) for c in nb.get("cells", [])
@@ -4337,6 +4338,24 @@ def _load_f07():
     return mod
 
 
+def _load_f08():
+    import importlib.util
+    path = REPO / "src" / "08_scouting.py"
+    spec = importlib.util.spec_from_file_location("f08_test", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_f10():
+    import importlib.util
+    path = REPO / "src" / "10_timing_check.py"
+    spec = importlib.util.spec_from_file_location("f10_test", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 class TestPhase5(unittest.TestCase):
     """Step 5 evaluation: folds + leakage, leakage-free forward filter, shuffle determinism."""
 
@@ -4699,6 +4718,216 @@ class TestPhase5PoseOutcome(unittest.TestCase):
             self.assertIsNotNone(row["brier"])
             self.assertIsNotNone(row["log_loss"])
             self.assertEqual(row["n"], 20)
+
+
+class TestPhase5CorrectedPose(unittest.TestCase):
+    """Step 5 (reviewer fix): the corrected pose outcome counts a bull rush as a rusher win."""
+
+    def test_pose_bull_threshold(self):
+        m = _load_f07()
+        oc = pd.DataFrame({
+            "rep_id": ["r1", "r2", "r3", "r4"],
+            "rusher_passing_m": [0.5, -0.1, -0.2, -0.3],
+            "pair_displacement_m": [0.1, 0.2, -5.0, -0.05],
+        })
+        thr = m._pose_bull_threshold(oc)
+        self.assertIsNotNone(thr)
+        self.assertGreater(thr, 0.0)
+        # empty / all-missing displacement -> None, never a crash
+        oc2 = pd.DataFrame({"rep_id": ["r1"], "rusher_passing_m": [0.5],
+                            "pair_displacement_m": [np.nan]})
+        self.assertIsNone(m._pose_bull_threshold(oc2))
+
+    def test_pose_rep_labels_corrected_bull_rush_flip(self):
+        m = _load_f07()
+        oc = pd.DataFrame({
+            "rep_id": ["r1", "r1", "r2", "r3"],
+            "rusher_passing_m": [0.5, -0.1, -0.2, -0.3],
+            "pair_displacement_m": [0.1, 0.2, -5.0, -0.05],
+        })
+        thr = m._pose_bull_threshold(oc)
+        win_dl, win_ol, n_clips, bull, flipped = m._pose_rep_labels_corrected(oc, thr)
+        # r1: passed (mean 0.2 > 0) -> DL win, no flip
+        # r2: not passed, but disp mean -5.0 < -thr -> bull rush -> DL win (flipped)
+        # r3: not passed, not bull -> OL win
+        self.assertEqual(win_dl, {"r1": 1.0, "r2": 1.0, "r3": 0.0})
+        self.assertEqual(win_ol, {"r1": 0.0, "r2": 0.0, "r3": 1.0})
+        self.assertEqual(bull, {"r1": 0.0, "r2": 1.0, "r3": 0.0})
+        self.assertEqual(flipped, {"r1": 0.0, "r2": 1.0, "r3": 0.0})
+        self.assertEqual(n_clips, {"r1": 2, "r2": 1, "r3": 1})
+
+
+class TestPhase5GradesPrimary(unittest.TestCase):
+    """Step 5 (reviewer fix): the grades (charting) outcome is PRIMARY, with an in-sample fit
+    and a degenerate leave-one-year-out pass (grades are single-year) that never crashes."""
+
+    def test_grades_in_sample_and_loyo_degenerate(self):
+        m = _load_f07()
+        rng = np.random.default_rng(42)
+        joint, static, rep_coupled = [], {}, {}
+        win_ol, win_dl = {}, {}
+        years = [2022, 2023, 2024, 2025, 2026]
+        rep_rows = []
+        rid = 0
+        for year in years:
+            for k in range(4):
+                r = f"r{rid}"
+                rep_rows.append({"rep_id": r, "year": year,
+                                 "player_id_offense": f"OL{year}_{k}",
+                                 "player_id_defense": f"DL{year}_{k}"})
+                joint.append({"rep_id": r})
+                static[r] = {"static_ol": rng.normal(size=3), "static_dl": rng.normal(size=3)}
+                rep_coupled[r] = rng.normal(size=4)
+                if year == 2026:
+                    win_ol[r] = float(k % 2)
+                    win_dl[r] = float((k + 1) % 2)
+                rid += 1
+        reps = pd.DataFrame(rep_rows)
+        folds, report = m.build_folds(reps)
+        self.assertEqual(report["n_years"], 5)
+        feat_names = m.coupled_state_feature_names(3, 4)
+
+        metrics_in = m._run_outcome_prediction_in_sample(
+            joint, static, rep_coupled, win_ol, win_dl, feat_names)
+        row = next(x for x in metrics_in if x["role"] == "OL"
+                   and x["feature_set"] == "coupled_state" and x["model"] == "logistic")
+        self.assertEqual(row["fold_mode"], "in_sample")
+        self.assertEqual(row["n"], 4)   # only 2026 has grades
+        self.assertIsNotNone(row["roc_auc"])
+
+        metrics_loyo, skips = m._run_outcome_prediction(
+            joint, static, rep_coupled, win_ol, win_dl, folds, len(folds), feat_names)
+        # degenerate: 2022-2025 folds have 0 held-out, the 2026 fold has an empty training set
+        self.assertTrue(any(s["role"] == "OL" and s["feature_set"] == "coupled_state"
+                            for s in skips))
+        row_loyo = next(x for x in metrics_loyo if x["role"] == "OL"
+                        and x["feature_set"] == "coupled_state" and x["model"] == "logistic")
+        self.assertEqual(row_loyo["fold_mode"], "all_folds_degenerate")
+
+
+class TestTimingCheck(unittest.TestCase):
+    """Step 8 (10_timing_check.py): strata + matched baseline + reverse on synthetic data."""
+
+    @staticmethod
+    def _synthetic_state_paths():
+        rows = []
+        clip = 0
+
+        def clip2(ol_t, ol_next, dl_t, dl_next, t_ms=50.0):
+            nonlocal clip
+            cid = f"c{clip}"
+            rep = f"r{clip}"
+            clip += 1
+            pid = clip
+            for role, s0, s1 in (("OL", ol_t, ol_next), ("DL", dl_t, dl_next)):
+                rows.append({"clip_id": cid, "rep_id": rep, "role": role,
+                             "player_id": f"{role}{pid}", "year": 2026, "bin_index": 0,
+                             "state": s0, "t_bin_start_ms": float(t_ms)})
+                rows.append({"clip_id": cid, "rep_id": rep, "role": role,
+                             "player_id": f"{role}{pid}", "year": 2026, "bin_index": 1,
+                             "state": s1, "t_bin_start_ms": float(t_ms + 100)})
+
+        for _ in range(30):
+            clip2(2, 0, 0, 1)   # coiled -> patient (strong)
+        for _ in range(10):
+            clip2(2, 0, 0, 2)   # coiled -> counter
+        for _ in range(10):
+            clip2(0, 0, 0, 1)   # not coiled -> patient (baseline)
+        for _ in range(10):
+            clip2(0, 0, 1, 0)   # patient source -> not coiled (reverse is weak)
+        for _ in range(30):
+            clip2(0, 0, 0, 0)   # not coiled -> not patient
+        return pd.DataFrame(rows)
+
+    def test_timing_check_synthetic(self):
+        m = _load_f10()
+        df = self._synthetic_state_paths()
+        with tempfile.TemporaryDirectory() as tmp:
+            pq.write_table(pa.Table.from_pandas(df), Path(tmp) / "state_paths.parquet")
+            block = m.compute_timing_check(art_dir=Path(tmp), n_boot=20)
+        self.assertEqual(len(block["strata"]), 5)
+        un = block["unmatched"]
+        self.assertAlmostEqual(un["coiled_to_patient"]["rate"], 30.0 / 40.0, places=6)
+        self.assertAlmostEqual(un["coiled_to_counter"]["rate"], 10.0 / 40.0, places=6)
+        # reverse: patient (DL=1) -> coiled (OL=2) is 0, never above the OL marginal (also 0)
+        self.assertEqual(block["reverse"]["patient_to_coiled"]["rate"], 0.0)
+        self.assertEqual(block["reverse"]["ol_marginal_coiled"]["rate"], 0.0)
+        self.assertEqual(block["verdict"], "survives")
+        # every stratum has the matched per-source breakdown
+        for s in block["strata"]:
+            self.assertIn("by_source", s)
+            self.assertIn("n_coiled", s)
+
+    def test_timing_check_thin_no_crash(self):
+        m = _load_f10()
+        rows = []
+        for role, st in (("OL", 0), ("DL", 0)):
+            rows.append({"clip_id": "c0", "rep_id": "r0", "role": role, "player_id": f"{role}0",
+                         "year": 2026, "bin_index": 0, "state": st, "t_bin_start_ms": 50.0})
+            rows.append({"clip_id": "c0", "rep_id": "r0", "role": role, "player_id": f"{role}0",
+                         "year": 2026, "bin_index": 1, "state": st, "t_bin_start_ms": 150.0})
+        df = pd.DataFrame(rows)
+        with tempfile.TemporaryDirectory() as tmp:
+            pq.write_table(pa.Table.from_pandas(df), Path(tmp) / "state_paths.parquet")
+            block = m.compute_timing_check(art_dir=Path(tmp), n_boot=20)
+        self.assertIn(block["verdict"], ("survives", "timing_artifact", "mixed", "not_estimable"))
+
+
+class TestTimeUntilBeaten(unittest.TestCase):
+    """Step 8 (08_scouting.py): join + censoring + rank + Spearman (degenerate) on synthetic data."""
+
+    def test_rep_time_until_beaten_censoring(self):
+        m = _load_f08()
+        oc = pd.DataFrame({
+            "rep_id": ["r1", "r1", "r2", "r3"],
+            "time_to_separation_s": [1.0, 2.0, np.nan, 0.5],
+            "separation_censored": [False, False, True, False],
+        })
+        rep_rows, report = m.build_rep_time_until_beaten(oc)
+        self.assertEqual(rep_rows["r1"]["mean_s"], 1.5)
+        self.assertEqual(rep_rows["r1"]["n_censored"], 0)
+        self.assertEqual(rep_rows["r2"]["mean_s"], 3.0)   # censored -> capped
+        self.assertEqual(rep_rows["r2"]["n_censored"], 1)
+        self.assertEqual(rep_rows["r3"]["mean_s"], 0.5)
+        self.assertEqual(report["n_censored_clips"], 1)
+
+    def test_spearman_degenerate(self):
+        m = _load_f08()
+        out = m._spearman_check([(1.0, 1.0)])
+        self.assertFalse(out["estimable"])
+        self.assertEqual(out["n"], 1)
+        out = m._spearman_check([(1.0, 1.0), (2.0, 1.0)])
+        self.assertFalse(out["estimable"])   # single outcome class
+        out = m._spearman_check([(1.0, 0.0), (2.0, 1.0), (3.0, 1.0)])
+        self.assertTrue(out["estimable"])
+        self.assertIsNotNone(out["rho"])
+
+    def test_scouting_join_and_rank(self):
+        m = _load_f08()
+        oc = pd.DataFrame({
+            "rep_id": ["r1", "r2", "r3"],
+            "time_to_separation_s": [1.0, 2.0, 0.5],
+            "separation_censored": [False, False, False],
+        })
+        reps = pd.DataFrame({
+            "rep_id": ["r1", "r2", "r3"],
+            "year": [2026, 2026, 2026],
+            "player_id_offense": ["p1", "p2", "p2"],
+            "win_offense": [0.0, 1.0, 1.0],
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            pq.write_table(pa.Table.from_pandas(oc), Path(tmp) / "outcomes.parquet")
+            pq.write_table(pa.Table.from_pandas(reps), Path(tmp) / "reps.parquet")
+            block = m.compute_scouting(art_dir=Path(tmp))
+        by_id = {p["player_id_offense"]: p for p in block["players"]}
+        # p2 median = mean(2.0, 0.5) = 1.25 > p1 median 1.0 -> p2 ranks 1st
+        self.assertEqual(by_id["p2"]["rank"], 1)
+        self.assertEqual(by_id["p1"]["rank"], 2)
+        self.assertEqual(by_id["p2"]["n_reps"], 2)
+        self.assertAlmostEqual(by_id["p2"]["median_s"], 1.25, places=6)
+        self.assertEqual(by_id["p2"]["win_rate"], 1.0)
+        self.assertTrue(block["spearman_time_vs_grade"]["estimable"])
+        self.assertEqual(block["spearman_time_vs_grade"]["n"], 3)
 
 
 if __name__ == "__main__":

@@ -604,13 +604,62 @@ def _pose_rep_labels(oc):
     return win_dl, win_ol, n_clips
 
 
+def _pose_bull_threshold(oc):
+    """bull_threshold_m = q75(pooled |pair_displacement_m|) over all body3d clips.
+
+    Analogous to the existing sep_threshold_m (q75 of pooled magnitude); used to define a
+    bull rush as the rusher driving the blocker backwards at least this far without passing.
+    Returns None when there are no finite displacement values."""
+    v = pd.to_numeric(oc["pair_displacement_m"], errors="coerce").to_numpy(dtype=np.float64)
+    v = np.abs(v[np.isfinite(v)])
+    if v.size == 0:
+        return None
+    return float(np.percentile(v, 75))
+
+
+def _pose_rep_labels_corrected(oc, bull_threshold_m):
+    """Rep-level corrected pose labels: DL win = passed OR bull rush (pure, testable).
+
+    passed = mean(rusher_passing_m) > 0; bull_rush = mean(pair_displacement_m) <
+    -bull_threshold_m.  A bull rush that drives the blocker backwards WITHOUT the rusher
+    passing is now correctly a DL win (previously it was wrongly an OL win).
+
+    Returns (win_dl, win_ol, n_clips, bull, flipped):
+      win_dl[rep_id]  = 1.0 if passed OR bull_rush else 0.0 (corrected DL win)
+      win_ol[rep_id]  = 1.0 - win_dl[rep_id]
+      n_clips[rep_id] = number of clips for the rep
+      bull[rep_id]    = 1.0 if bull_rush else 0.0
+      flipped[rep_id] = 1.0 if the OLD (passed-only) label was OL win but corrected is DL win
+    """
+    win_dl, win_ol, n_clips, bull, flipped = {}, {}, {}, {}, {}
+    for rep_id, g in oc.groupby("rep_id", sort=True):
+        p = pd.to_numeric(g["rusher_passing_m"], errors="coerce").to_numpy(dtype=np.float64)
+        d = pd.to_numeric(g["pair_displacement_m"], errors="coerce").to_numpy(dtype=np.float64)
+        p = p[np.isfinite(p)]
+        d = d[np.isfinite(d)]
+        if p.size == 0 and d.size == 0:
+            continue
+        passed = float(np.mean(p) > 0.0) if p.size else 0.0
+        if bull_threshold_m is not None and d.size:
+            is_bull = float(np.mean(d) < -bull_threshold_m)
+        else:
+            is_bull = 0.0
+        corrected = float(passed > 0.0 or is_bull > 0.0)
+        win_dl[str(rep_id)] = corrected
+        win_ol[str(rep_id)] = 1.0 - corrected
+        n_clips[str(rep_id)] = int(len(g))
+        bull[str(rep_id)] = is_bull
+        flipped[str(rep_id)] = float(passed == 0.0 and corrected == 1.0)
+    return win_dl, win_ol, n_clips, bull, flipped
+
+
 def build_pose_outcome_labels():
-    """Pose-derived objective binary outcome, read from artifacts/outcomes.parquet.
+    """Corrected pose-derived objective binary outcome, read from artifacts/outcomes.parquet.
 
     03_features.py writes one row per body3d clip that has an anchor and a non-empty window,
     so this outcome is available for every clip that has body3d (across all years) once
-    body3d_root is provided. Returns (win_ol, win_dl, report); see _pose_rep_labels for the
-    per-rep definition.
+    body3d_root is provided.  DL win = passed OR bull rush (see _pose_rep_labels_corrected).
+    Returns (win_ol, win_dl, report).
     """
     path = ART / "outcomes.parquet"
     if not path.exists():
@@ -618,17 +667,24 @@ def build_pose_outcome_labels():
                         "reason": f"missing {path} (run src/03_features.py with body3d_root set)"}
     oc = pq.read_table(path).to_pandas()
     oc["rep_id"] = oc["rep_id"].astype(str)
-    win_dl, win_ol, n_clips = _pose_rep_labels(oc)
+    bull_threshold_m = _pose_bull_threshold(oc)
+    win_dl, win_ol, n_clips, bull, flipped = _pose_rep_labels_corrected(oc, bull_threshold_m)
     report = {
         "available": True,
         "source": str(path),
         "n_clips": int(len(oc)),
         "n_reps_with_pose_outcome": len(win_dl),
-        "definition": ("rusher_passed: the rusher's (DL) pelvis passed the blocker's (OL) pelvis "
-                       "plane along the rush axis by the window end (rusher_passing_m > 0); "
-                       "rep-level = mean rusher_passing_m over the rep's clips > 0 -> DL win, "
-                       "else OL win"),
-        "labels": {"OL": "1 - rusher_passed", "DL": "rusher_passed"},
+        "bull_threshold_m": _round(bull_threshold_m),
+        "n_reps_bull_rush": int(sum(1 for v in bull.values() if v > 0.0)),
+        "n_reps_flipped_ol_to_dl": int(sum(1 for v in flipped.values() if v > 0.0)),
+        "definition": ("corrected pose outcome: DL win = rusher passed OR bull rush. "
+                       "rusher_passed: the rusher's (DL) pelvis passed the blocker's (OL) "
+                       "pelvis plane along the rush axis by the window end (mean "
+                       "rusher_passing_m > 0). bull_rush: mean pair_displacement_m < "
+                       "-bull_threshold_m (the rusher drove the blocker backwards at least the "
+                       "q75 pooled |pair_displacement_m| without passing). rep-level = mean over "
+                       "the rep's clips."),
+        "labels": {"OL": "1 - (passed OR bull_rush)", "DL": "passed OR bull_rush"},
     }
     return win_ol, win_dl, report
 
@@ -640,8 +696,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-stamp", action="store_true")
     ap.add_argument("--outcome", choices=["pose", "charting"], default="pose",
-                    help="outcome variable for LOYO prediction: 'pose' = objective body3d-derived "
-                         "'rusher passed' (spans all years); 'charting' = analyst label (2026 only)")
+                    help="deprecated/ignored: both outcomes are always computed (grades PRIMARY "
+                         "via win_offense/win_defense PROVISIONAL_P1_v1; corrected pose SECONDARY)")
     ap.add_argument("--n-shuffles", type=int, default=N_SHUFFLES)
     ap.add_argument("--n-boot", type=int, default=N_BOOT)
     args = ap.parse_args()
@@ -680,19 +736,25 @@ def main():
         charting_win_ol[rid] = _as_float_or_none(r.get("win_offense"))
         charting_win_dl[rid] = _as_float_or_none(r.get("win_defense"))
 
-    # ---- outcome variable (TASK.md step 5 outcome prediction) ----
-    # pose = objective body3d-derived "rusher passed" (spans all years); the default.
-    # charting = analyst label PROVISIONAL_P1_v1 (2026 only) -- kept as a secondary path.
-    outcome = args.outcome
-    pose_report = {"available": False, "reason": "not selected (--outcome charting)"}
-    if outcome == "pose":
-        rep_win_ol, rep_win_dl, pose_report = build_pose_outcome_labels()
-        log(f"outcome=pose: {pose_report.get('n_reps_with_pose_outcome', 0)} reps with a "
-            f"pose-derived outcome ({pose_report.get('n_clips', 0)} body3d clips)")
-    else:
-        rep_win_ol = charting_win_ol
-        rep_win_dl = charting_win_dl
-        log("outcome=charting: analyst label PROVISIONAL_P1_v1 (2026 only)")
+    # ---- outcome variables (both computed: grades PRIMARY, corrected pose SECONDARY) ----
+    # charting = analyst label PROVISIONAL_P1_v1 (2026 only) -- PRIMARY (Conor: "go against the grades").
+    # pose = corrected objective body3d-derived "passed OR bull rush" (spans all years) -- SECONDARY.
+    if args.outcome != "pose":
+        log(f"--outcome={args.outcome}: ignored; both outcomes are always computed "
+            "(charting primary, pose secondary)")
+    charting_years = sorted({rep_year[rid] for rid in charting_win_ol
+                             if charting_win_ol.get(rid) is not None
+                             or charting_win_dl.get(rid) is not None})
+    n_lab_ol = int(sum(1 for v in charting_win_ol.values() if v is not None))
+    n_lab_dl = int(sum(1 for v in charting_win_dl.values() if v is not None))
+    pose_win_ol, pose_win_dl, pose_report = build_pose_outcome_labels()
+    log(f"outcome=charting (PRIMARY): {n_lab_ol} OL / {n_lab_dl} DL labelled reps "
+        f"(years {charting_years})")
+    log(f"outcome=pose (SECONDARY): {pose_report.get('n_reps_with_pose_outcome', 0)} reps "
+        f"({pose_report.get('n_clips', 0)} body3d clips; bull_threshold_m="
+        f"{pose_report.get('bull_threshold_m')}; n_bull_rush="
+        f"{pose_report.get('n_reps_bull_rush')}; n_flipped="
+        f"{pose_report.get('n_reps_flipped_ol_to_dl')})")
 
     folds, fold_report = build_folds(reps)
     fold_disjoint = assert_player_disjoint(folds, rep_year, rep_ol_player, rep_dl_player)
@@ -782,15 +844,23 @@ def main():
     gain_p = float((gain_null >= observed_gain - 1e-12).mean()) if n_shuffles > 0 else None
     gain_ci = _ci(gain_null) if n_shuffles > 0 else [None, None]
 
-    # ---- outcome prediction (nested folds) ----
+    # ---- outcome prediction (both outcomes: grades primary, corrected pose secondary) ----
     static = build_static_baseline()
     feat_names = coupled_state_feature_names(K_OL, K_DL)
+    rep_coupled_full = _coupled_features_by_fold(joint, folds, K_OL, K_DL,
+                                                 ol_mean, ol_std, dl_mean, dl_std,
+                                                 prefit_coupled=coupled_model)
     rep_coupled = _coupled_features_by_fold(joint, folds, K_OL, K_DL,
                                             ol_mean, ol_std, dl_mean, dl_std,
                                             prefit_coupled=coupled_model if n_folds <= 1 else None)
-    metrics, fold_skips = _run_outcome_prediction(joint, static, rep_coupled, rep_win_ol,
-                                                  rep_win_dl, folds, n_folds, feat_names)
-    diagnostic = _viterbi_diagnostic(joint, rep_win_ol, rep_win_dl, sc_ol, sc_dl,
+    charting_metrics_in_sample = _run_outcome_prediction_in_sample(
+        joint, static, rep_coupled_full, charting_win_ol, charting_win_dl, feat_names)
+    charting_metrics_loyo, charting_fold_skips = _run_outcome_prediction(
+        joint, static, rep_coupled, charting_win_ol, charting_win_dl, folds, n_folds, feat_names)
+    pose_metrics_loyo, pose_fold_skips = _run_outcome_prediction(
+        joint, static, rep_coupled, pose_win_ol, pose_win_dl, folds, n_folds, feat_names)
+    pose_years = sorted({rep_year[rid] for rid in pose_win_ol if rid in rep_year})
+    diagnostic = _viterbi_diagnostic(joint, pose_win_ol, pose_win_dl, sc_ol, sc_dl,
                                      ol_mean, ol_std, dl_mean, dl_std, K_OL, K_DL)
 
     qc_notes = _qc_checks(fold_disjoint, sc_ol, sc_dl, coupled_model, ol_argmax, dl_argmax)
@@ -809,27 +879,47 @@ def main():
         "folds": {"scheme": "leave_one_year_out", "n_years": fold_report["n_years"],
                   "n_folds": n_folds, "year_groups": fold_report["year_groups"],
                   "merged": fold_report["merged"], "per_fold": fold_disjoint,
-                  "outcome_prediction_skips": fold_skips,
+                  "outcome_prediction_skips": pose_fold_skips,
                   "identity": fold_report["identity"],
                   "identity_note": "player_id is {team}_{side}_{jersey} (omits the year); jersey "
                                    "numbers repeat between years (README), so identity is year-scoped "
                                    "and years are player-disjoint by construction"},
         "outcome_prediction": {
-            "outcome": outcome,
-            "outcome_note": ("pose = objective body3d-derived 'rusher passed' (spans all years); "
-                             "charting = analyst label PROVISIONAL_P1_v1 (2026 only)"),
+            "outcome": "charting_primary_pose_secondary",
+            "outcome_note": ("PRIMARY = analyst film grades PROVISIONAL_P1_v1 (2026 only; "
+                             "Conor: 'just go against the grades'); SECONDARY = corrected "
+                             "objective pose outcome (passed OR bull rush, all years)"),
             "pose_outcome": pose_report,
-            "tasks": {"OL": {"label": "win_offense",
-                             "n_labelled": int(sum(1 for v in rep_win_ol.values() if v is not None))},
-                      "DL": {"label": "win_defense",
-                             "n_labelled": int(sum(1 for v in rep_win_dl.values() if v is not None))}},
+            "outcomes": {
+                "charting": {
+                    "note": "PRIMARY: analyst film grades (PROVISIONAL_P1_v1).",
+                    "label": {"OL": "win_offense", "DL": "win_defense"},
+                    "coverage": {
+                        "n_reps_label_ol": n_lab_ol,
+                        "n_reps_label_dl": n_lab_dl,
+                        "years": charting_years,
+                        "note": "grades exist only in the year(s) listed; every other year has 0 labels",
+                    },
+                    "metrics_in_sample": charting_metrics_in_sample,
+                    "metrics_loyo": charting_metrics_loyo,
+                    "fold_skips_loyo": charting_fold_skips,
+                },
+                "pose": {
+                    "note": "SECONDARY: corrected objective pose outcome (passed OR bull rush).",
+                    "coverage": {"n_reps": len(pose_win_ol), "years": pose_years},
+                    "metrics_loyo": pose_metrics_loyo,
+                    "fold_skips_loyo": pose_fold_skips,
+                },
+            },
+            "tasks": {"OL": {"label": "win_offense", "n_labelled": n_lab_ol},
+                      "DL": {"label": "win_defense", "n_labelled": n_lab_dl}},
             "feature_sets": {"static": {"n_features": len(STATIC_OWN) + len(STATIC_OPP),
                                         "columns": STATIC_OWN + STATIC_OPP},
                              "coupled_state": {"n_features": len(feat_names),
                                                "columns": feat_names},
                              "combined": {"n_features": len(STATIC_OWN) + len(STATIC_OPP) + len(feat_names)}},
             "window_bins": list(WINDOW_BINS),
-            "metrics": metrics,
+            "metrics": pose_metrics_loyo,
             "diagnostic_whole_rep_viterbi": {"included": True,
                                              "note": "leaky (whole rep incl. future); not a valid prediction",
                                              "metrics": diagnostic},
@@ -904,6 +994,64 @@ def _coupled_features_by_fold(joint, folds, K_OL, K_DL, ol_mean, ol_std, dl_mean
             if per_clip:
                 rep_coupled[rid] = np.mean(np.vstack(per_clip), axis=0)
     return rep_coupled
+
+
+def _outcome_feature_rows(joint, static, rep_coupled, role, fset, label_fn, fold_of,
+                          reps_in_data):
+    """Build (X_rows, y, fo) for one (role, feature_set): the shared feature-matrix builder."""
+    X_rows, y, fo = [], [], []
+    for rid in reps_in_data:
+        lab = label_fn.get(rid)
+        if lab is None:
+            continue
+        st = static.get(rid)
+        cp = rep_coupled.get(rid)
+        if fset == "static":
+            v = st["static_ol"] if (role == "OL" and st) else (st["static_dl"] if st else None)
+        elif fset == "coupled_state":
+            v = cp
+        else:
+            s = (st["static_ol"] if (role == "OL" and st) else (st["static_dl"] if st else None))
+            v = None if (s is None or cp is None) else np.concatenate([s, cp])
+        if v is None or np.isnan(v).any():
+            continue
+        X_rows.append(v)
+        y.append(lab)
+        fo.append(fold_of.get(rid, -1))
+    return X_rows, y, fo
+
+
+def _run_outcome_prediction_in_sample(joint, static, rep_coupled, win_ol, win_dl, feat_names):
+    """Fit logistic + HGB on ALL labelled reps and evaluate in-sample (descriptive).
+
+    This is the primary "does the posture sequence predict the grade" number: no train/test
+    split, so it is a descriptive in-sample fit, never an out-of-sample claim.  Degenerate
+    inputs (0 labelled reps, or a single outcome class) are reported as not_estimable, never
+    a crash."""
+    metrics = []
+    reps_in_data = sorted({j["rep_id"] for j in joint})
+    fold_of = {rid: -1 for rid in reps_in_data}
+    for role in ("OL", "DL"):
+        label_fn = win_ol if role == "OL" else win_dl
+        for fset in ("static", "coupled_state", "combined"):
+            X_rows, y, _fo = _outcome_feature_rows(joint, static, rep_coupled, role, fset,
+                                                   label_fn, fold_of, reps_in_data)
+            if len(X_rows) == 0 or len(set(y)) < 2:
+                for mn in ("logistic", "hgb"):
+                    metrics.append({"role": role, "feature_set": fset, "model": mn,
+                                    "roc_auc": None, "brier": None, "log_loss": None,
+                                    "n": len(X_rows), "fold_mode": "not_estimable"})
+                continue
+            X = np.vstack(X_rows)
+            y = np.asarray(y)
+            for mn in ("logistic", "hgb"):
+                proba, _ = _fit_predict(X, y, X, mn)
+                auc, brier, ll = _metrics(y, proba)
+                metrics.append({"role": role, "feature_set": fset, "model": mn,
+                                "roc_auc": _round(auc), "brier": _round(brier),
+                                "log_loss": _round(ll), "n": int(len(y)),
+                                "fold_mode": "in_sample"})
+    return metrics
 
 
 def _run_outcome_prediction(joint, static, rep_coupled, win_ol, win_dl, folds, n_folds, feat_names):
@@ -1129,13 +1277,46 @@ def _write_report(block):
              f"{block['folds'].get('identity_note', '')}",
              f"- outcome: {block['outcome_prediction'].get('outcome')} "
              f"({block['outcome_prediction'].get('outcome_note', '')})",
-             f"- window: bins {block['outcome_prediction']['window_bins']} (contact .. +0.4 s)", "",
-             "## Outcome prediction (no-leakage forward-filtered features)", "",
-             "| role | feature set | model | ROC-AUC | Brier | log-loss | n | fold mode |",
-             "|---|---|---|---|---|---|---|---|"]
-    for m in block["outcome_prediction"]["metrics"]:
-        lines.append(f"| {m['role']} | {m['feature_set']} | {m['model']} | {m['roc_auc']} "
-                     f"| {m['brier']} | {m['log_loss']} | {m['n']} | {m['fold_mode']} |")
+             f"- window: bins {block['outcome_prediction']['window_bins']} (contact .. +0.4 s)", ""]
+
+    def _metrics_table(metrics):
+        header = ["| role | feature set | model | ROC-AUC | Brier | log-loss | n | fold mode |",
+                  "|---|---|---|---|---|---|---|---|"]
+        for m in metrics:
+            header.append(f"| {m['role']} | {m['feature_set']} | {m['model']} | {m['roc_auc']} "
+                          f"| {m['brier']} | {m['log_loss']} | {m['n']} | {m['fold_mode']} |")
+        return header
+
+    outcomes = block["outcome_prediction"].get("outcomes") or {}
+    charting = outcomes.get("charting") or {}
+    pose = outcomes.get("pose") or {}
+
+    # fall back to the backward-compat top-level `metrics` when the outcomes block is absent
+    legacy_metrics = block["outcome_prediction"].get("metrics") or []
+
+    cov = charting.get("coverage") or {}
+    lines += ["## Outcome prediction — grades (PRIMARY, analyst film grade PROVISIONAL_P1_v1)", "",
+              f"- coverage: OL {cov.get('n_reps_label_ol')} / DL {cov.get('n_reps_label_dl')} "
+              f"labelled reps; years {cov.get('years')}",
+              f"- note: {cov.get('note', '')}", "",
+              "### In-sample (descriptive; fit on all labelled reps)", ""]
+    lines += _metrics_table(charting.get("metrics_in_sample") or [])
+    lines += ["", "### Leave-one-year-out (out-of-sample; degenerate folds reported, never a crash)", ""]
+    lines += _metrics_table(charting.get("metrics_loyo") or [])
+    n_skip = len(charting.get("fold_skips_loyo") or [])
+    lines.append(f"- charting LOYO degenerate fold skips: {n_skip}")
+    lines += ["", "## Outcome prediction — corrected pose (SECONDARY, passed OR bull rush, all years)", ""]
+    pr = block["outcome_prediction"].get("pose_outcome") or {}
+    lines.append(f"- pose outcome: {pr.get('n_reps_with_pose_outcome')} reps; "
+                 f"bull_threshold_m={pr.get('bull_threshold_m')}; "
+                 f"n_reps_bull_rush={pr.get('n_reps_bull_rush')}; "
+                 f"n_reps_flipped_ol_to_dl={pr.get('n_reps_flipped_ol_to_dl')}")
+    lines += ["", "### Leave-one-year-out (out-of-sample robustness)", ""]
+    pose_metrics = pose.get("metrics_loyo") if pose else legacy_metrics
+    lines += _metrics_table(pose_metrics or [])
+    n_skip_pose = len(pose.get("fold_skips_loyo") or [])
+    lines.append(f"- pose LOYO degenerate fold skips: {n_skip_pose}")
+
     lines += ["", "## Transition hypotheses (pre-registered in hypotheses.md)", "",
               "| id | OL state | DL state | observed | marginal | p (shuffle) | Holm p | CI (wider) |",
               "|---|---|---|---|---|---|---|---|"]

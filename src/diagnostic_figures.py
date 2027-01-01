@@ -179,7 +179,7 @@ def render_coupling_heatmap(out_dir=None, art_dir=None):
         log("coupling_heatmap: transition rates unavailable in numbers.json")
         return {"file": out_name, "rendered": False, "reason": "transition rates missing"}
 
-    sd = pd.read_csv(sd_path)
+    sd = pd.read_csv(sd_path, encoding="utf-8")
     perm = _dl_permutation_from_dictionary(sd)
     if perm is None:
         log("coupling_heatmap: no DL states in state_dictionary.csv")

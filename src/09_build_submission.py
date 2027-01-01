@@ -184,6 +184,16 @@ def _q1_headline(numbers):
             for role in ("OL", "DL")}
 
 
+def _q1_b3d_headline(numbers):
+    """Headline Q1 'enough' values for the b3d (shared-frame) pad-level / hand-placement block."""
+    models = _dig(numbers, "q1_baseline", "models", default={})
+    def cell(role, pred):
+        return _dig(models, "b3d", role, "0", pred, "marginal_spline", default={}) or {}
+    return {role: {p: cell(role, p) for p in
+                   ("pad_level", "hand_width", "inside_offset", "pad_adv")}
+            for role in ("OL", "DL")}
+
+
 def _eval_metrics(numbers):
     ev = numbers.get("evaluate") or {}
     metrics = _dig(ev, "outcome_prediction", "metrics", default=[]) or []
@@ -332,6 +342,95 @@ def build_data(numbers):
     d["K_OL"] = (ev.get("K") or {}).get("OL", 3)
     d["K_DL"] = (ev.get("K") or {}).get("DL", 4)
 
+    # ---- grades PRIMARY (outcome_prediction.outcomes.charting) + corrected pose SECONDARY ----
+    outcomes = _dig(ev, "outcome_prediction", "outcomes", default={}) or {}
+    charting = outcomes.get("charting") or {}
+    pose_out = outcomes.get("pose") or {}
+    cov = charting.get("coverage") or {}
+    if cov.get("n_reps_label_ol") is not None:
+        d["n_reps_label_ol"] = _s(cov.get("n_reps_label_ol"))
+    if cov.get("n_reps_label_dl") is not None:
+        d["n_reps_label_dl"] = _s(cov.get("n_reps_label_dl"))
+    label_years = cov.get("years") or []
+    d["label_years_str"] = ", ".join(str(y) for y in label_years) if label_years else "n/a"
+    d["single_year_grades"] = bool(len(label_years) == 1)
+
+    def _by(metrics):
+        by = {}
+        for m in (metrics or []):
+            by[(m.get("role"), m.get("feature_set"), m.get("model"))] = m
+        return by
+
+    chart_in = _by(charting.get("metrics_in_sample"))
+    chart_loyo = _by(charting.get("metrics_loyo"))
+    pose_loyo = _by(pose_out.get("metrics_loyo"))
+
+    def _auc(by, role, fset, model):
+        m = by.get((role, fset, model))
+        return _s(m.get("roc_auc") if m else None)
+
+    d["grade_ol_static_auc"] = _auc(chart_in, "OL", "static", "logistic")
+    d["grade_ol_coupled_auc"] = _auc(chart_in, "OL", "coupled_state", "logistic")
+    d["grade_ol_combined_auc"] = _auc(chart_in, "OL", "combined", "logistic")
+    d["grade_dl_static_auc"] = _auc(chart_in, "DL", "static", "logistic")
+    d["grade_dl_coupled_auc"] = _auc(chart_in, "DL", "coupled_state", "logistic")
+    d["grade_dl_combined_auc"] = _auc(chart_in, "DL", "combined", "logistic")
+    d["charting_metrics_in_sample"] = charting.get("metrics_in_sample") or []
+    d["charting_metrics_loyo"] = charting.get("metrics_loyo") or []
+    d["pose_metrics_loyo"] = pose_out.get("metrics_loyo") or []
+    d["pose_coverage_n_reps"] = _s((pose_out.get("coverage") or {}).get("n_reps"))
+    pose_report = _dig(ev, "outcome_prediction", "pose_outcome", default={}) or {}
+    d["pose_bull_threshold"] = _s(pose_report.get("bull_threshold_m"), 3)
+    d["pose_n_bull_rush"] = _s(pose_report.get("n_reps_bull_rush"))
+    d["pose_n_flipped"] = _s(pose_report.get("n_reps_flipped_ol_to_dl"))
+
+    # ---- b3d pad-level / hand-placement headline (shared-frame, contact) ----
+    b3d = _q1_b3d_headline(numbers)
+    def _b3d(role, pred):
+        cell = b3d[role][pred]
+        return _s(cell.get("enough")), _s(cell.get("status")), \
+               _ci(cell.get("ci_low"), cell.get("ci_high"))
+    d["ol_pad_level"], d["ol_pad_level_status"], d["ol_pad_level_ci"] = _b3d("OL", "pad_level")
+    d["dl_pad_level"], d["dl_pad_level_status"], d["dl_pad_level_ci"] = _b3d("DL", "pad_level")
+    d["ol_hand_width"], d["ol_hand_width_status"], d["ol_hand_width_ci"] = _b3d("OL", "hand_width")
+    d["dl_hand_width"], d["dl_hand_width_status"], d["dl_hand_width_ci"] = _b3d("DL", "hand_width")
+    d["ol_inside_offset"], d["ol_inside_offset_status"], d["ol_inside_offset_ci"] = _b3d("OL", "inside_offset")
+    d["dl_inside_offset"], d["dl_inside_offset_status"], d["dl_inside_offset_ci"] = _b3d("DL", "inside_offset")
+    d["ol_pad_adv"], d["ol_pad_adv_status"], d["ol_pad_adv_ci"] = _b3d("OL", "pad_adv")
+    d["dl_pad_adv"], d["dl_pad_adv_status"], d["dl_pad_adv_ci"] = _b3d("DL", "pad_adv")
+
+    # ---- timing-confound check (coupling_timing) ----
+    ct = numbers.get("coupling_timing") or {}
+    d["coupling_verdict"] = ct.get("verdict") or "n/a"
+    d["coupling_verdict_reason"] = ct.get("verdict_reason") or ""
+    ct_un = ct.get("unmatched") or {}
+    d["ct_coiled_patient"] = _pct(_dig(ct_un, "coiled_to_patient", "rate"), 1)
+    d["ct_marginal_patient"] = _pct(_dig(ct_un, "marginal_patient", "rate"), 1)
+    ct_rev = ct.get("reverse") or {}
+    d["ct_patient_to_coiled"] = _pct(_dig(ct_rev, "patient_to_coiled", "rate"), 1)
+    d["ct_ol_marginal_coiled"] = _pct(_dig(ct_rev, "ol_marginal_coiled", "rate"), 1)
+
+    # ---- scouting time_until_beaten ----
+    scouting = numbers.get("scouting") or {}
+    ttub = scouting.get("time_until_beaten") or {}
+    ttub_cov = ttub.get("coverage") or {}
+    d["ttub_n_blockers"] = _s(ttub_cov.get("n_blockers"))
+    d["ttub_n_reps"] = _s(ttub_cov.get("n_reps_with_time"))
+    d["ttub_n_graded"] = _s(ttub_cov.get("n_graded_reps"))
+    sp = ttub.get("spearman_time_vs_grade") or {}
+    d["ttub_spearman"] = _s(sp.get("rho"), 3)
+    d["ttub_spearman_p"] = _s(sp.get("p"), 4)
+    d["ttub_spearman_estimable"] = bool(sp.get("estimable"))
+    if sp.get("estimable"):
+        d["ttub_spearman_text"] = (f"rho = {_s(sp.get('rho'), 3)} (p = {_s(sp.get('p'), 4)})")
+    else:
+        _reason = sp.get("reason") or "fewer than 2 graded reps or a single outcome class"
+        d["ttub_spearman_text"] = f"not estimable ({_reason})"
+    wl = ttub.get("winner_vs_loser") or {}
+    d["ttub_winner_mean"] = _s(wl.get("mean_s_winner"), 2)
+    d["ttub_loser_mean"] = _s(wl.get("mean_s_loser"), 2)
+    d["players"] = ttub.get("players") or []
+
     d["all_metrics"] = all_metrics
     return d
 
@@ -421,6 +520,9 @@ def _figures():
     return [
         {"key": "q1_baseline_proxy", "file": "q1_baseline_proxy.png",
          "title": "Static contact baseline (own-player pose): win rate by posture at contact"},
+        {"key": "q1_baseline_primary", "file": "q1_baseline_primary.png",
+         "title": "Shared-frame contact baseline (pad level / hand placement): win rate by pad "
+                  "advantage and hand inside at contact"},
         {"key": "body_model_states", "file": "body_model_states.png",
          "title": "Representative 26-joint 3D pose for each HMM posture (one example per state)"},
         {"key": "coupling_heatmap", "file": "coupling_heatmap.png",
@@ -434,10 +536,8 @@ def _figures():
         {"key": "state_raster", "file": "state_raster.png",
          "title": "Decoded state timelines for three real reps, with hand height beneath and "
                   "the analyst win label"},
-        {"key": "state_win_rate", "file": "state_win_rate.png",
-         "title": "Win rate by each rep's dominant decoded posture (descriptive)"},
-        {"key": "state_embedding", "file": "state_embedding.png",
-         "title": "2D PCA of each role's posture features, coloured by decoded state"},
+        {"key": "time_until_beaten", "file": "time_until_beaten.png",
+         "title": "Blockers ranked by median time until beaten (longer = better blocker)"},
     ]
 
 
@@ -556,6 +656,26 @@ def _render_q1_baseline_figure():
     return status
 
 
+def _render_q1_primary_figure():
+    """Re-render the b3d pad-level / hand-placement figure (q1_baseline_primary.png).
+
+    Mirrors _render_q1_baseline_figure but for block "b3d" via src/regenerate_q1_primary_figure.py
+    (make_plot for block b3d from the saved results only, never re-running 04).  A missing
+    numbers.json / q1_curves.parquet is reported and the existing figure is kept (or embeds as
+    'image missing'), never crashing the build.
+    """
+    import importlib.util
+    path = Path(__file__).resolve().parent / "regenerate_q1_primary_figure.py"
+    spec = importlib.util.spec_from_file_location("regenerate_q1_primary_figure", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    status = mod.regenerate_q1_primary_figure(out_dir=OUT)
+    if status.get("n_rendered") == 0:
+        log("q1_baseline_primary figure not re-rendered (numbers.json / q1_curves.parquet "
+            "unavailable); embedding the existing figure")
+    return status
+
+
 # --------------------------------------------------------------------------------------
 # Narrative (markdown source, interpolated)
 # --------------------------------------------------------------------------------------
@@ -569,57 +689,58 @@ def _body_md():
 
 We read each 1-on-1 pass-rush rep as two coupled sequences of postures - one for the blocker, one
 for the rusher - where each player's next posture depends on his own current posture *and* his
-opponent's. We fit this model on five seasons of Shrine Bowl practice (2022-2026) and used it to
-ask whether the blocker's posture changes what the rusher does next.
+opponent's. We fit this on five seasons of Shrine Bowl practice ({n_clips} clips / {n_reps} reps)
+and used it to answer the question a scout actually asks: does the posture sequence predict who wins
+the rep?
 
-One posture-to-posture link survives:
+The primary test is against the analyst film grades. On the labelled reps ({n_reps_label_ol}
+blockers, {n_reps_label_dl} rushers - grades exist only in {label_years_str}), the posture sequence
+fits the blocker grade at ROC-AUC {grade_ol_coupled_auc} and the rusher grade at
+{grade_dl_coupled_auc} **in-sample only** (descriptive); out-of-sample leave-one-year-out cannot be
+estimated because the grades are single-year, so this is a descriptive association, not a
+prediction.
 
-- **A tight, coiled blocker set invites a patient rusher.** When the blocker is in a tight, coiled
-  stance, the rusher moves into a patient, high-hand set {coiled_patient_obs} of the time against a
-  {coiled_patient_marg} baseline, and into a violent counter only {coiled_counter_obs} of the time
-  (vs {coiled_counter_marg}). The rusher waits on a coiled set rather than attacking.
+One posture-to-posture link stands out. A tight, coiled blocker set is followed by a patient
+rusher {coiled_patient_obs} of the time against a {coiled_patient_marg} baseline, and by a violent
+counter only {coiled_counter_obs} (vs {coiled_counter_marg}). A timing check that matches on
+time-from-contact reports **{coupling_verdict}**: {coupling_verdict_reason}.
 
-Separately, the posture sequence gives a descriptive answer to the original "how low is enough"
-question, but most of those thresholds are absent on the full data - only the blocker's hand height
-survives ({ol_wrist_elev}, interval {ol_wrist_elev_ci}). And none of the posture measures predicts
-the rep outcome out-of-sample (ROC-AUC about 0.5; full table in the appendix).
+## 2. The grades: what they are, and what they cover
 
-## 2. Why it matters for evaluating prospects
+The primary outcome is the analyst film grade (`PROVISIONAL_P1_v1`), the same provisional charting
+outcome the rest of the pipeline uses. A grader marks each rep win/neutral/loss for the blocker
+(`win_offense`) and the rusher (`win_defense`); the binary test is positive vs neutral/negative.
+Coverage: {n_reps_label_ol} blocker grades and {n_reps_label_dl} rusher grades, all in
+{label_years_str} (three practice days); every other season has zero grades, which is exactly why
+leave-one-year-out is degenerate and the test stays in-sample/descriptive.
 
-The Shrine Bowl is a scouting event. Evaluators watch hundreds of 1-on-1 reps and read two things
-by eye: does the lineman get low enough, and does he get his hands inside? Pose tracking measures
-both directly, sixty times a second, on every rep, with no grader in the loop - so this entry can
-test whether those eye-test tells hold up, and whether a blocker's posture actually moves the
-rusher. The answer: the "low enough / inside enough" thresholds mostly do not exist as genuine bend
-points on five seasons of data, but one coupling does hold - a tight, coiled blocker set invites
-the rusher to go patient rather than attack. For a scout that is a concrete, measurable read: a
-coiled blocker does not force the rusher's hand, and the rusher is content to wait.
+We test three signals against the grade - the single contact snapshot, the coupled-state sequence
+(read forward-only, no future leakage), and both combined - with regularized logistic regression
+and a gradient-boosted model. The full table is in the appendix.
 
 ## 3. How hands and pad level are measured, and how it is validated
 
-Each rep is tracked from two sources: a 26-joint pose per player (pelvis-relative, for the
-player's own angles) and, where available, a shared-camera 3D body reconstruction that places both
-players in the same frame ({n_clips_body3d} of {n_clips_total} clips here). Contact is where the
-two meet - the first frame a wrist stays within reach of the opponent's torso for five straight
-frames. Each rep is cut into tenth-of-a-second bins, aligned to contact.
+Each rep is tracked from two sources: a 26-joint pose per player (pelvis-relative, for the player's
+own angles) and, where available, a shared-camera 3D body reconstruction that places both players in
+the same frame ({n_clips_body3d} of {n_clips_total} clips). Contact is where the two meet. Each rep
+is cut into tenth-of-a-second bins, aligned to contact.
 
 From the shared frame we measure the things the brief asked for directly: hand width against the
 opponent's shoulder width, how far inside each hand is placed, pad level (shoulder height above the
-floor as a share of the player's own body length), and trunk, knee and hip bend. From the
-own-player pose we measure wrist height (relative to the shoulder line, in shoulder-widths), elbow
-angle and elbow speed, and punch symmetry.
+floor as a share of the player's own body length), and pad advantage (whose pads are lower). From
+the own-player pose we measure wrist height (relative to the shoulder line, in shoulder-widths),
+elbow angle and elbow speed, and punch symmetry.
 
 **Validation.** Win-rate curves carry uncertainty intervals that resample *players*, not reps, so
 one dominant lineman cannot drive the result, and reps and frames are never treated as independent.
-The win label for the predictive test is the objective pose-derived outcome: the rusher's pelvis
-passing the blocker's pelvis plane along the rush axis by the window end ("rusher passed").
-
+The pose-derived objective outcome (used only as a secondary check) now also counts a bull rush -
+a rusher driving the blocker backwards without passing - as a rusher win.
 
 ## 4. Reading the rep as two sequences of postures
 
-Instead of a single snapshot at contact, each rep is read as two running sequences of postures -
-one for the blocker, one for the rusher. The blocker resolves into {K_OL} postures and the rusher
-into {K_DL}, named below from each posture's average measurements.
+Instead of a single snapshot at contact, each rep is read as two running sequences of postures. The
+blocker resolves into {K_OL} postures and the rusher into {K_DL}, named below from each posture's
+average measurements.
 
 {state_table_rows}
 
@@ -634,61 +755,73 @@ set is followed by the rusher going patient - {coiled_patient_obs} of the time a
 
 [[FIG:coupling_figure]]
 
-**Does the posture sequence predict the rep outcome?** No - out-of-sample it does not. The
-single-contact read and the posture-sequence read both sit at chance (blocker {ol_coupled_auc} vs
-{ol_static_auc}; rusher {dl_coupled_auc} vs {dl_static_auc}). The two-player linkage adds only a
-sliver in-sample (p = {gain_p}) and does not translate to out-of-sample prediction.
+**Timing caveat.** We re-checked this link with the deterministic Viterbi decode, stratifying the
+transitions by time-from-contact and matching on the rusher's own current posture, then asking the
+reverse question (does a patient rusher also invite a coiled blocker?). Verdict:
+**{coupling_verdict}** - {coupling_verdict_reason}. This does not erase the link; it bounds how far
+the "coiled set invites the patient rusher" reading should be pushed.
 
-## 5. The static thresholds - how low is enough
+## 5. The static thresholds - how low is enough, and where the hands go
 
-The static question is answered two ways: a hinge (find the bend where the win-rate curve stops
-rising) and a marginal-gain rule (the point where going further buys less than one percentage
-point of win probability per step). The numbers below are the marginal-gain answers **at contact**,
-unadjusted; the full grid (including +0.25 s and +0.5 s, opponent-adjusted fits, and nine
-robustness variants) is in the appendix.
+The static question is answered two ways: a hinge (the bend where the win-rate curve stops rising)
+and a marginal-gain rule (the point where going further buys less than one percentage point of win
+probability per step). The numbers below are the marginal-gain answers **at contact**, unadjusted.
 
 [[FIG:q1_baseline_proxy]]
 
-- **Blocker hand height: {ol_wrist_elev}** (interval {ol_wrist_elev_ci}). The one genuine bend
-  point on the full data - the win-rate payoff from dropping the blocker's hands lower flattens
-  here.
-- **Blocker elbow, rusher hand height, and the remaining posture measures**: no usable threshold.
-  On the full data the win-rate curves are flat or slope the wrong way, so no "enough" value is
-  claimed for them.
+- **Blocker hand height: {ol_wrist_elev}** (interval {ol_wrist_elev_ci}) - the one own-pose measure
+  that reaches a genuine bend point.
+- **Blocker elbow, rusher hand height, and the remaining own-pose measures**: no usable threshold.
 
-## 6. Scouting application
+The shared-frame pad-level and hand-placement measures are new in this version. At contact:
+
+[[FIG:q1_baseline_primary]]
+
+- **Blocker pad level: {ol_pad_level}** ({ol_pad_level_status}), rusher pad level {dl_pad_level}
+  ({dl_pad_level_status}).
+- **Blocker hand width: {ol_hand_width}** (interval {ol_hand_width_ci}, status
+  {ol_hand_width_status}); rusher hand width {dl_hand_width} ({dl_hand_width_status}).
+- **Blocker hand inside: {ol_inside_offset}** ({ol_inside_offset_status}); blocker pad advantage
+  {ol_pad_adv} ({ol_pad_adv_status}).
+
+Most of these have no usable "enough" bend point (flat, wrong-sloped, or decreasing). Where one is
+reported, read it against its status and interval - an "enough" here can still be a weak or
+edge-of-range result, not a strong bend.
+
+## 6. Scouting application: who holds up longest
 
 The Shrine Bowl exists to help evaluators separate the linemen who can win a rep from those who
-cannot. This entry gives a scout two reads he can take to film, both measured objectively, sixty
-times a second, with no grader in the loop.
+cannot. We add a player-level deliverable: **time until beaten** - how long, after contact, the
+blocker keeps the rusher from separating the hips to the separation threshold (censored at the 3.0 s
+window). Blockers are ranked by their median time until beaten (longer = better).
 
-- **A benchmark for "low enough".** The blocker's hand height is the one posture measure with a
-  genuine bend point on five seasons of data: the win-rate payoff from dropping the hands lower
-  flattens at about {ol_wrist_elev} normalised wrist height (interval {ol_wrist_elev_ci}). That is a
-  film-wide, player-normalised "hands at or below the shoulder line" line a scout can drop onto any
-  rep.
+[[FIG:time_until_beaten]]
 
-- **A read on who is dictating terms.** The one posture-to-posture link that survives is the more
-  useful of the two. A tight, coiled blocker set is followed by the rusher going patient
-  {coiled_patient_obs} of the time (vs {coiled_patient_marg} baseline) and going into a violent
-  counter only {coiled_counter_obs} (vs {coiled_counter_marg}). Read plainly: a coiled blocker does
-  not force the rusher's hand - the rusher is comfortable waiting. That gives a scout an objective,
-  film-wide way to ask whether a blocker is dictating terms or letting the rusher dictate, which is
-  the kind of "does he set the terms of the rep" judgement that is hard to make by eye at full speed.
+Across {ttub_n_blockers} blockers ({ttub_n_reps} reps with a body3d record), the time-until-beaten
+rank correlates with the film grade at Spearman {ttub_spearman_text} among the {ttub_n_graded}
+graded reps; graded winners hold out {ttub_winner_mean} s on average vs {ttub_loser_mean} s for
+graded losers. The full ranked table is in the appendix - this is the "go watch this rep" list.
 
-The honest caveat carries through: these are descriptive, not predictive - they describe how a rep
-unfolds and what a coiled set tends to provoke, not who wins. For evaluating a prospect's technique
-that is still useful; it just should not be read as a win-probability model.
+## 7. Pose outcome as a secondary check
 
-## 7. Limitations
+The objective pose-derived outcome (rusher pelvis passing the blocker's pelvis plane by window end)
+is kept as a secondary, all-years robustness check. It now also counts a bull rush: the corrected
+label is "passed OR bull rush" (bull-rush threshold {pose_bull_threshold} m; {pose_n_bull_rush}
+reps flagged bull rush, {pose_n_flipped} flipped from blocker-win to rusher-win). Leave-one-year-out
+on this corrected pose outcome is the out-of-sample robustness check in the appendix.
 
-- **No out-of-sample prediction.** Leave-one-year-out over five seasons, the posture model does not
-  beat chance at predicting the pose-derived outcome (ROC-AUC about 0.5).
-- **Most thresholds absent.** Only the blocker's hand height yields a usable "enough" value; the
-  rest are flat or wrong-sloped and are reported as having no threshold, never smoothed over.
+## 8. Limitations
+
+- **Grades are single-year.** The predictive test is in-sample and descriptive; there is no
+  out-of-sample grade prediction to claim.
+- **Most thresholds absent.** Only the blocker's hand height reaches a genuine bend point; a few
+  other measures report a weak or edge-of-range "enough" value, and the rest are flat or wrong-sloped
+  and reported as having no threshold.
+- **The coupling is descriptive.** The timing check reports {coupling_verdict}, so the coiled->
+  patient link is "associated with", never shown to be causal.
 - **No causality.** Everything here is "associated with", never "causes".
 
-## 8. Appendix
+## 9. Appendix
 
 ### Data funnel (full data, both sets)
 
@@ -697,43 +830,47 @@ that is still useful; it just should not be read as a win-probability model.
 - {n_reps_dropped} of {n_reps_evaluated} evaluated reps dropped for missing wrist data at contact.
 - Shared-frame body coverage: {n_clips_body3d} of {n_clips_total} clips.
 
-### Outcome prediction (leave-one-year-out, five seasons)
+### Outcome prediction - grades (PRIMARY, in-sample)
 
 | role | signal | model | ROC-AUC | Brier | log-loss | n |
 |---|---|---|---|---|---|---|
-{outcome_table_rows}
+{grades_table_rows}
 
-Out-of-sample (leave-one-year-out, five seasons): **{auc_os}**.
+### Outcome prediction - corrected pose (SECONDARY, leave-one-year-out)
 
-### Coupling (the one that holds)
+| role | signal | model | ROC-AUC | Brier | log-loss | n |
+|---|---|---|---|---|---|---|
+{pose_table_rows}
+
+### Coupling (coiled -> patient)
 
 - Tight, coiled blocker set followed by a patient rusher: {coiled_patient_obs} vs {coiled_patient_marg} baseline.
 - The same set followed by a violent counter: {coiled_counter_obs} vs {coiled_counter_marg} baseline (the counter is suppressed).
+- Timing check: {coupling_verdict} - {coupling_verdict_reason}.
 
 ### Coupled-vs-uncoupled log-likelihood gain
 
-Observed gain {gain_in_sample} nats/obs in-sample (null range {gain_null_range}); this does not translate to out-of-sample prediction.
+Observed gain {gain_in_sample} nats/obs in-sample (null range {gain_null_range}).
+
+### Blockers ranked by time until beaten (top of the table)
+
+| rank | blocker | year | reps | median (s) | win rate |
+|---|---|---|---|---|---|
+{players_table_rows}
 
 ### Static threshold grid (full)
 
 The complete grid (block x role x time x predictor x model), plus the nine robustness variants,
-lives in outputs/q1_thresholds.csv and outputs/q1_baseline.md. Multi-year re-estimate: **{q1_os}**.
-
+lives in outputs/q1_thresholds.csv and outputs/q1_baseline.md.
 
 ### Model diagnostics
 
-Four checks that the postures are real regimes rather than decoding flicker: how long each
-posture persists, the decoded timeline for real reps, the win rate by a rep's dominant posture,
-and the posture feature embedding.
+Two checks that the postures are real regimes rather than decoding flicker: how long each posture
+persists, and the decoded timeline for real reps.
 
 [[FIG:state_dwell]]
 
 [[FIG:state_raster]]
-
-[[FIG:state_win_rate]]
-
-[[FIG:state_embedding]]
-
 
 ### Reproduction
 
@@ -786,11 +923,54 @@ def _hyp_table_rows(d):
     return "\n".join(rows)
 
 
+def _metrics_rows(metrics):
+    """Markdown rows for one metric list (logistic + gradient-boosted, both roles)."""
+    order = [("OL", "static"), ("OL", "coupled_state"), ("OL", "combined"),
+             ("DL", "static"), ("DL", "coupled_state"), ("DL", "combined")]
+    by = {}
+    for m in (metrics or []):
+        by[(m.get("role"), m.get("feature_set"), m.get("model"))] = m
+    rows = []
+    for role, fset in order:
+        mm = by.get((role, fset, "logistic"))
+        mh = by.get((role, fset, "hgb"))
+        if mm:
+            rows.append(f"| {role} | {fset} | logistic | {_s(mm.get('roc_auc'))} | "
+                        f"{_s(mm.get('brier'))} | {_s(mm.get('log_loss'))} | {_s(mm.get('n'))} |")
+        if mh:
+            rows.append(f"| {role} | {fset} | gradient-boosted | {_s(mh.get('roc_auc'))} | "
+                        f"{_s(mh.get('brier'))} | {_s(mh.get('log_loss'))} | {_s(mh.get('n'))} |")
+    return "\n".join(rows) if rows else "| - | - | - | - | - | - | - |"
+
+
+def _grades_table_rows(d):
+    """In-sample grades metrics (outcomes.charting.metrics_in_sample)."""
+    return _metrics_rows(d.get("charting_metrics_in_sample"))
+
+
+def _pose_table_rows(d):
+    """Corrected pose leave-one-year-out metrics (outcomes.pose.metrics_loyo)."""
+    return _metrics_rows(d.get("pose_metrics_loyo"))
+
+
+def _players_table_rows(d):
+    """Top blockers ranked by median time until beaten."""
+    rows = []
+    for p in (d.get("players") or [])[:15]:
+        rows.append(f"| {p.get('rank')} | {p.get('player_id_offense')} | {p.get('year')} | "
+                    f"{p.get('n_reps')} | {_s(p.get('median_s'), 2)} | "
+                    f"{_s(p.get('win_rate'), 2)} |")
+    return "\n".join(rows) if rows else "| - | - | - | - | - | - |"
+
+
 def render(d):
     body = _body_md()
     body = body.replace("{state_table_rows}", _state_table_rows(d))
     body = body.replace("{outcome_table_rows}", _outcome_table_rows(d))
     body = body.replace("{hyp_table_rows}", _hyp_table_rows(d))
+    body = body.replace("{grades_table_rows}", _grades_table_rows(d))
+    body = body.replace("{pose_table_rows}", _pose_table_rows(d))
+    body = body.replace("{players_table_rows}", _players_table_rows(d))
 
     for key, val in d.items():
         if isinstance(val, (str, int, float)):
@@ -839,6 +1019,7 @@ def main():
 
     numbers = _load_numbers()
     _render_q1_baseline_figure()
+    _render_q1_primary_figure()
     _render_body_models()
     _render_coupling_figure()
     _render_diagnostic_figures()
