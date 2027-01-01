@@ -121,6 +121,31 @@ def _require_input(name):
     return p
 
 
+def _load_decode():
+    import importlib.util
+    path = Path(__file__).resolve().parent / "decode_states.py"
+    spec = importlib.util.spec_from_file_location("decode_states_timing", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _ensure_state_paths():
+    """Ensure artifacts/state_paths.parquet exists by running the deterministic decode.
+
+    decode_states.decode() is idempotent (it skips the re-fit when the cached parquet's
+    embedded git_commit matches HEAD), so this is cheap on a second run.  Notebook 08 runs
+    this script BEFORE 09, so the decode must happen here rather than relying on 09's
+    _render_diagnostic_figures() to produce the file first.  A genuinely missing input
+    (features.parquet / clips.parquet / reps.parquet) still raises FileNotFoundError naming
+    the path, which is a legitimate failure.
+    """
+    ds = _load_decode()
+    st = ds.decode()
+    log(f"state_paths.parquet status={st.get('status')} rows={st.get('rows')}")
+    return st
+
+
 def build_transitions(sp):
     """Per-clip aligned OL/DL state sequences -> within-clip consecutive-bin transitions.
 
@@ -450,6 +475,7 @@ def main():
     args = ap.parse_args()
     import time
     t0 = time.time()
+    _ensure_state_paths()
     _require_input("state_paths.parquet")
     block = compute_timing_check(n_boot=args.n_boot)
     try:
