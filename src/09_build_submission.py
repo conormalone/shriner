@@ -423,9 +423,21 @@ def _figures():
          "title": "Static contact baseline (own-player pose): win rate by posture at contact"},
         {"key": "body_model_states", "file": "body_model_states.png",
          "title": "Representative 26-joint 3D pose for each HMM posture (one example per state)"},
+        {"key": "coupling_heatmap", "file": "coupling_heatmap.png",
+         "title": "Conditional rusher next-posture given blocker posture (coiled row "
+                  "highlighted), against the marginal baseline"},
         {"key": "coupling_figure", "file": "coupling_figure.png",
          "title": "The one coupling that holds: a coiled blocker set invites a patient rusher "
                   "and suppresses the violent counter (26-joint postures, observed vs baseline)"},
+        {"key": "state_dwell", "file": "state_dwell.png",
+         "title": "State dwell: consecutive-bin run length per decoded posture (by role)"},
+        {"key": "state_raster", "file": "state_raster.png",
+         "title": "Decoded state timelines for three real reps, with hand height beneath and "
+                  "the analyst win label"},
+        {"key": "state_win_rate", "file": "state_win_rate.png",
+         "title": "Win rate by each rep's dominant decoded posture (descriptive)"},
+        {"key": "state_embedding", "file": "state_embedding.png",
+         "title": "2D PCA of each role's posture features, coloured by decoded state"},
     ]
 
 
@@ -493,6 +505,32 @@ def _render_coupling_figure():
     if status.get("n_rendered") == 0:
         log("coupling figure not rendered (no examples / trajectories unavailable); "
             "submission will show the figure as missing")
+    return status
+
+
+def _render_diagnostic_figures():
+    """Generate the five diagnostic figures via src/diagnostic_figures.py (idempotent, non-fatal).
+
+    Ensures artifacts/state_paths.parquet (via src/decode_states.py) then renders the five
+    diagnostic PNGs before the figures are embedded so notebook 09 stays a single entry point.
+    A missing features.parquet or other input is reported and the affected figures embed as
+    'image missing' rather than crashing the build.
+    """
+    import importlib.util
+    path = Path(__file__).resolve().parent / "diagnostic_figures.py"
+    spec = importlib.util.spec_from_file_location("diagnostic_figures", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    try:
+        status = mod.render_diagnostic_figures(out_dir=OUT, art_dir=ART)
+    except FileNotFoundError as e:
+        log(f"diagnostic figures not rendered (missing input): {e}")
+        status = {"n_rendered": 0, "figures": []}
+    except Exception as e:  # never crash the build over a figure
+        log(f"diagnostic figures not rendered: {e}")
+        status = {"n_rendered": 0, "figures": []}
+    if status.get("n_rendered", 0) < 5:
+        log("diagnostic figures not all rendered; submission will show missing figures")
     return status
 
 
@@ -592,6 +630,8 @@ set is followed by the rusher going patient - {coiled_patient_obs} of the time a
 {coiled_patient_marg} baseline, and going into a violent counter only {coiled_counter_obs} (vs
 {coiled_counter_marg}).
 
+[[FIG:coupling_heatmap]]
+
 [[FIG:coupling_figure]]
 
 **Does the posture sequence predict the rep outcome?** No - out-of-sample it does not. The
@@ -678,6 +718,21 @@ Observed gain {gain_in_sample} nats/obs in-sample (null range {gain_null_range})
 
 The complete grid (block x role x time x predictor x model), plus the nine robustness variants,
 lives in outputs/q1_thresholds.csv and outputs/q1_baseline.md. Multi-year re-estimate: **{q1_os}**.
+
+
+### Model diagnostics
+
+Four checks that the postures are real regimes rather than decoding flicker: how long each
+posture persists, the decoded timeline for real reps, the win rate by a rep's dominant posture,
+and the posture feature embedding.
+
+[[FIG:state_dwell]]
+
+[[FIG:state_raster]]
+
+[[FIG:state_win_rate]]
+
+[[FIG:state_embedding]]
 
 
 ### Reproduction
@@ -786,6 +841,7 @@ def main():
     _render_q1_baseline_figure()
     _render_body_models()
     _render_coupling_figure()
+    _render_diagnostic_figures()
     d = build_data(numbers)
     md, html_inner, n_words = render(d)
 
