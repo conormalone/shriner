@@ -41,7 +41,7 @@ N_BOOT = 500
 
 # Canonical state identities (pinned in src/decode_states.py via canonicalize_single):
 #   OL: 0=extended punch, 1=neutral/engaged, 2=tight/coiled set.
-#   DL: 0=high-hand active, 1=high-hand set/patient, 2=low-hand violent counter, 3=low-hand loaded.
+#   DL: 0=high-hand active, 1=high-hand set/patient, 2=low-hand counter, 3=low-hand loaded.
 OL_COILED = 2
 DL_PATIENT = 1
 DL_COUNTER = 2
@@ -198,13 +198,13 @@ def _cluster_bootstrap_ci(records, pid_key, num_fn, den_fn, n_boot, rng):
     for i, r in enumerate(records):
         key = pid_key(r)
         if key is None:
-            key = ("__missing__", i)
+            key = (r["year"], "__missing__", i)
         clusters[key].append(r)
     keys = list(clusters.keys())
-    num_c = np.array([sum(1 for r in clusters[k] if num_fn(r)) for k in keys],
-                     dtype=np.float64)
-    den_c = np.array([sum(1 for r in clusters[k] if den_fn(r)) for k in keys],
-                     dtype=np.float64)
+    # num_fn/den_fn return per-record weights (bool predicates count as 1.0/0.0); summing
+    # the raw values supports the weighted matched-baseline num/den as well as plain counts.
+    num_c = np.array([sum(num_fn(r) for r in clusters[k]) for k in keys], dtype=np.float64)
+    den_c = np.array([sum(den_fn(r) for r in clusters[k]) for k in keys], dtype=np.float64)
     vals = np.empty(n_boot, dtype=np.float64)
     for b in range(n_boot):
         idx = rng.integers(0, len(keys), size=len(keys))
@@ -215,8 +215,12 @@ def _cluster_bootstrap_ci(records, pid_key, num_fn, den_fn, n_boot, rng):
 
 
 def _bootstrap_ci_wider(records, num_fn, den_fn, n_boot, rng):
-    ol_ci = _cluster_bootstrap_ci(records, lambda r: r["ol_pid"], num_fn, den_fn, n_boot, rng)
-    dl_ci = _cluster_bootstrap_ci(records, lambda r: r["dl_pid"], num_fn, den_fn, n_boot, rng)
+    ol_ci = _cluster_bootstrap_ci(records, lambda r: (r["year"], r["ol_pid"])
+                                  if r["ol_pid"] is not None else None,
+                                  num_fn, den_fn, n_boot, rng)
+    dl_ci = _cluster_bootstrap_ci(records, lambda r: (r["year"], r["dl_pid"])
+                                  if r["dl_pid"] is not None else None,
+                                  num_fn, den_fn, n_boot, rng)
     if ol_ci[0] is None or ol_ci[1] is None:
         wider = dl_ci
     elif dl_ci[0] is None or dl_ci[1] is None:
@@ -394,6 +398,63 @@ def compute_timing_check(art_dir=None, n_boot=N_BOOT):
     verdict = _verdict(coiled_to_patient["rate"], marginal_patient["rate"], strata_gaps,
                        patient_to_coiled["rate"], ol_marginal_coiled["rate"])
 
+    # ---- pooled matched baseline (W2): weighted mean over (time stratum, DL source w) cells ----
+    # weight(r) = n_coiled(cell) / n_all(cell) for the (stratum, dl_t) cell r falls in; cells
+    # with n_coiled==0 get weight 0 and drop out.  pooled matched baseline =
+    # sum_cells n_coiled_cell * base_rate_cell / sum_cells n_coiled_cell, equivalently a
+    # weighted num/den over records.
+    def _stratum_index(t_ms):
+        for si, (lo, hi) in enumerate(STRATA):
+            if _stratum_of(t_ms, lo, hi):
+                return si
+        return -1
+
+    cell_n_coiled = defaultdict(int)
+    cell_n_all = defaultdict(int)
+    cell_of = []
+    for r in records:
+        key = (_stratum_index(r["t_ms"]), int(r["dl_t"]))
+        cell_of.append(key)
+        if ol_coiled(r):
+            cell_n_coiled[key] += 1
+        cell_n_all[key] += 1
+    for i, r in enumerate(records):
+        n_all = cell_n_all[cell_of[i]]
+        r["_matched_weight"] = (cell_n_coiled[cell_of[i]] / n_all) if n_all > 0 else 0.0
+
+    def _w_patient_num(r):
+        return r["_matched_weight"] if r["dl_next"] == DL_PATIENT else 0.0
+
+    def _w_counter_num(r):
+        return r["_matched_weight"] if r["dl_next"] == DL_COUNTER else 0.0
+
+    def _w_den(r):
+        return r["_matched_weight"]
+
+    def _weighted_rate(num_fn):
+        n = sum(num_fn(r) for r in records)
+        d = sum(_w_den(r) for r in records)
+        return (n / d) if d > 0 else None, d
+
+    matched_baseline_patient, matched_n_coiled = _weighted_rate(_w_patient_num)
+    matched_baseline_counter, _ = _weighted_rate(_w_counter_num)
+    _, _, wider_patient = _bootstrap_ci_wider(records, _w_patient_num, _w_den, n_boot, rng)
+    _, _, wider_counter = _bootstrap_ci_wider(records, _w_counter_num, _w_den, n_boot, rng)
+    matched = {
+        "matched_baseline_patient": _round(matched_baseline_patient),
+        "matched_baseline_patient_ci": wider_patient,
+        "matched_baseline_counter": _round(matched_baseline_counter),
+        "matched_baseline_counter_ci": wider_counter,
+        "matched_n_coiled": int(round(matched_n_coiled)),
+        "pooled_coiled_to_patient": coiled_to_patient,
+        "pooled_coiled_to_counter": coiled_to_counter,
+        "note": ("pooled matched baseline: weighted mean over (time stratum, DL source posture) "
+                 "cells with n_coiled>=1, weighted by n_coiled; the baseline patient/counter "
+                 "entry rate within each cell is taken over ALL transitions with that DL source "
+                 "posture in that stratum. CI = player-clustered bootstrap (OL vs DL, wider "
+                 "reported)."),
+    }
+
     return {
         "meta": {"generated_by": "src/10_timing_check.py", "seed": SEED,
                  "decode": "viterbi (src/decode_states.py)",
@@ -421,6 +482,7 @@ def compute_timing_check(art_dir=None, n_boot=N_BOOT):
             "counter_to_coiled": counter_to_coiled,
             "ol_marginal_coiled": ol_marginal_coiled,
         },
+        "matched": matched,
         "verdict": verdict,
         "verdict_reason": _verdict_reason(verdict, coiled_to_patient, marginal_patient,
                                           patient_to_coiled, ol_marginal_coiled),

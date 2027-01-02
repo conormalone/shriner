@@ -58,11 +58,11 @@ DL_FEATURES = [
 # Canonical (post-pin) state names.  OL: mean elbow angle DESC ->
 # 0=extended punch, 1=neutral/engaged, 2=tight/coiled set.  DL: mean wrist elevation DESC
 # (tiebreak wrist speed DESC) -> 0=high-hand active, 1=high-hand set/patient,
-# 2=low-hand violent counter, 3=low-hand loaded.  Matches 09's STATE_NAME_FALLBACK.
+# 2=low-hand counter, 3=low-hand loaded.  Matches 09's STATE_NAME_FALLBACK.
 CANONICAL_NAMES = {
     "OL": {0: "extended punch", 1: "neutral / engaged", 2: "tight / coiled set"},
     "DL": {0: "high-hand active", 1: "high-hand set / patient",
-           2: "low-hand violent counter", 3: "low-hand loaded"},
+           2: "low-hand counter", 3: "low-hand loaded"},
 }
 # Shared, distinct colours (tab10) keyed by (role, state).
 STATE_COLORS = {

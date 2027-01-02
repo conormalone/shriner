@@ -1,11 +1,11 @@
 #!/usr/bin/env python
-"""Coupling figure: coiled blocker -> patient vs violent-counter rusher (Phase 7 helper).
+"""Coupling figure: coiled blocker -> patient vs low-hand counter rusher (Phase 7 helper).
 
 Renders outputs/coupling_figure.png - a three-panel strip using the same 26-joint 3D stick
 figures as body_model_figs.py - that visualises the one surviving posture-to-posture link:
 
     a tight, coiled blocker set (OL-2) is followed by the rusher going *patient* (DL-1,
-    high-hand set) more often than baseline, and going *violent counter* (DL-2, low-hand)
+    high-hand set) more often than baseline, and going *low-hand counter* (DL-2, low-hand)
     less often than baseline.
 
 The three skeletons are 26-joint poses read from artifacts/clean_trajectories.parquet
@@ -54,14 +54,14 @@ OUT_NAME = "coupling_figure.png"
 # DL index order in state_cards.md):
 #   OL: mean elbow angle desc -> 0=extended punch, 1=neutral, 2=tight/coiled set.
 #   DL: mean wrist elev desc  -> 0=high-hand active, 1=high-hand set/patient,
-#                                2=low-hand violent counter, 3=low-hand loaded.
+#                                2=low-hand counter, 3=low-hand loaded.
 COUPLING_STATES = [
     {"key": "coiled",  "role": "OL", "name": "tight / coiled set"},
     {"key": "patient", "role": "DL", "name": "high-hand set / patient"},
-    {"key": "counter", "role": "DL", "name": "low-hand violent counter"},
+    {"key": "counter", "role": "DL", "name": "low-hand counter"},
 ]
 
-# Link-direction colours (patient invited = green; counter suppressed = red).
+# Link-direction colours (patient is followed by = green; counter suppressed = red).
 _INVITE = "#2e7d32"
 _SUPPRESS = "#c62828"
 
@@ -262,7 +262,7 @@ def render_coupling_figure(out_dir=None, art_dir=None, numbers_path=None):
                "RUSHER \u2014 patient (high-hand set)\n(hands up \u00b7 still)",
                _INVITE, f"{_pct(nums['patient_obs'])} vs {_pct(nums['patient_marg'])} baseline")
     render_one(ax_counter, COUPLING_STATES[2],
-               "RUSHER \u2014 violent counter (low-hand)\n(hands low \u00b7 explosive)",
+               "RUSHER \u2014 low-hand counter\n(hands low \u00b7 explosive)",
                _SUPPRESS, f"{_pct(nums['counter_obs'])} vs {_pct(nums['counter_marg'])} baseline")
 
     # ---- link arrows (figure-fraction coordinates) ----
@@ -271,7 +271,7 @@ def render_coupling_figure(out_dir=None, art_dir=None, numbers_path=None):
     p0 = ax_patient.get_position()
     c0 = ax_counter.get_position()
 
-    # invite: blocker (upper) -> patient
+    # is followed by: blocker (upper) -> patient
     x0 = b0.x1
     y_inv = b0.y0 + 0.72 * b0.height
     x1 = p0.x0
@@ -289,12 +289,12 @@ def render_coupling_figure(out_dir=None, art_dir=None, numbers_path=None):
                          linestyle=(0, (5, 3)), connectionstyle="arc3,rad=0.06", zorder=20)
     fig.add_artist(a2)
 
-    fig.text((x0 + x1) / 2, y_inv_end + 0.045, "invites", transform=fig.transFigure,
+    fig.text((x0 + x1) / 2, y_inv_end + 0.045, "is followed by", transform=fig.transFigure,
              ha="center", va="bottom", fontsize=11, fontweight="bold", color=_INVITE)
     fig.text((x0 + x1) / 2, y_sup_end - 0.05, "suppresses", transform=fig.transFigure,
              ha="center", va="top", fontsize=11, fontweight="bold", color=_SUPPRESS)
 
-    fig.suptitle("A coiled blocker set is followed by the rusher going patient, not violent",
+    fig.suptitle("A coiled blocker set is followed by the rusher going patient, not the low-hand counter",
                  fontsize=12, x=0.5, y=0.96)
 
     out_dir.mkdir(parents=True, exist_ok=True)

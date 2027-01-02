@@ -15,7 +15,7 @@ import json
 import os
 import sys
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 try:
@@ -42,10 +42,10 @@ STATIC_OPP = ["opp_trunk_lean", "opp_knee", "opp_hip", "opp_elbow", "opp_wrist_e
 # Indices are CANONICAL (pinned) state identities, not raw EM indices:
 #   OL (mean elbow angle desc):  0=extended punch, 1=neutral/engaged, 2=tight/coiled set.
 #   DL (mean wrist elev desc):   0=high-hand active, 1=high-hand set/patient,
-#                                2=low-hand violent counter, 3=low-hand loaded.
+#                                2=low-hand counter, 3=low-hand loaded.
 # The single-chain fits are reordered to this scheme in main() via f05.canonicalize_single.
 HYPOTHESES = [
-    {"id": "H1", "ol_state": 2, "dl_state": 2},   # tight/coiled set -> low-hand violent counter
+    {"id": "H1", "ol_state": 2, "dl_state": 2},   # tight/coiled set -> low-hand counter
     {"id": "H2", "ol_state": 0, "dl_state": 0},   # extended punch -> high-hand active
     {"id": "H3", "ol_state": 1, "dl_state": 1},   # neutral/engaged -> high-hand set/patient
 ]
@@ -425,6 +425,68 @@ def assert_player_disjoint(folds, rep_year, rep_ol_player, rep_dl_player):
     return result
 
 
+def build_player_disjoint_folds(reps):
+    """Within-year player-disjoint folds: GroupKFold grouped by year-scoped OL identity.
+
+    Groups = `(year, player_id_offense)`; reps with no OL identity get a unique per-rep group
+    so they are never merged.  n_splits = min(5, n_groups) so GroupKFold never raises on thin
+    data (n_groups < 2 -> a single fold).  Returns (folds, report)."""
+    from sklearn.model_selection import GroupKFold
+    rep_ids = []
+    group_labels = []
+    group_keys = []
+    seen = {}
+    for _, r in reps.iterrows():
+        rid = str(r["rep_id"])
+        pid = _as_str_or_none(r.get("player_id_offense"))
+        key = _scoped_pid(r["year"], pid) if pid is not None else ("__missing__", rid)
+        if key not in seen:
+            seen[key] = len(seen)
+            group_keys.append(key)
+        rep_ids.append(rid)
+        group_labels.append(seen[key])
+    n_groups = len(group_keys)
+    if n_groups < 2:
+        report = {"n_groups": n_groups, "n_folds": 1,
+                  "groups": [str(g) for g in group_keys],
+                  "note": "n_groups < 2 -> single fold (player-disjointness trivially holds)"}
+        return [rep_ids], report
+    n_splits = min(5, n_groups)
+    gkf = GroupKFold(n_splits=n_splits)
+    X = np.arange(len(rep_ids))
+    folds = [[rep_ids[i] for i in val_idx]
+             for _, val_idx in gkf.split(X, groups=np.asarray(group_labels))]
+    report = {"n_groups": n_groups, "n_folds": n_splits,
+              "groups": [str(g) for g in group_keys]}
+    return folds, report
+
+
+def _date_str(v):
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(v, (datetime, date)):
+        return v.strftime("%Y-%m-%d")
+    s = str(v)
+    return s[:10] if len(s) >= 10 else s
+
+
+def build_leave_day_folds(reps):
+    """One fold per distinct `date` (the YYYY-MM-DD of reps.date).  Returns (folds, report)."""
+    day_reps = defaultdict(list)
+    for _, r in reps.iterrows():
+        day = _date_str(r.get("date"))
+        day_reps[day if day is not None else "missing"].append(str(r["rep_id"]))
+    days = sorted(day_reps.keys())
+    folds = [day_reps[d] for d in days]
+    report = {"n_days": len(days), "days": days}
+    return folds, report
+
+
 # ----------------------------------------------------------------------------------
 # Single-chain smoothed posteriors -> conditional DL transition rates given OL state
 # ----------------------------------------------------------------------------------
@@ -689,6 +751,47 @@ def build_pose_outcome_labels():
     return win_ol, win_dl, report
 
 
+def build_pose_grade_agreement(pose_win_dl, pose_win_ol, grade_win_ol, grade_win_dl):
+    """Agreement between the corrected pose outcome and the analyst film grade.
+
+    On reps that have BOTH a pose outcome and a film grade, `agreement_*` is the share where
+    the binary pose winner matches the binary grade winner (DL: pose DL-win vs grade DL-win>0;
+    OL: pose OL-win vs grade OL-win>0).  A degenerate pair (0 both-labelled reps, or a single
+    class in either label) reports agreement=None and n=0 -- never a crash.
+
+    Returns a dict with agreement_dl / n_both_dl / agreement_ol / n_both_ol / contingency_dl.
+    """
+    def _pair(pose_win, grade_win):
+        both = [rid for rid in pose_win if grade_win.get(rid) is not None]
+        n = len(both)
+        contingency = None
+        if n == 0:
+            return None, 0, None
+        pv = [1.0 if pose_win[rid] > 0.5 else 0.0 for rid in both]
+        gv = [1.0 if grade_win[rid] > 0.0 else 0.0 for rid in both]
+        contingency = {
+            "pose_win_grade_win": int(sum(1 for p, g in zip(pv, gv) if p == 1 and g == 1)),
+            "pose_win_grade_loss": int(sum(1 for p, g in zip(pv, gv) if p == 1 and g == 0)),
+            "pose_loss_grade_win": int(sum(1 for p, g in zip(pv, gv) if p == 0 and g == 1)),
+            "pose_loss_grade_loss": int(sum(1 for p, g in zip(pv, gv) if p == 0 and g == 0)),
+        }
+        if len(set(pv)) < 2 or len(set(gv)) < 2:
+            return None, 0, contingency   # single-class -> not estimable
+        agree = sum(1 for p, g in zip(pv, gv) if p == g)
+        return round(agree / n, 6), n, contingency
+
+    agreement_dl, n_both_dl, contingency_dl = _pair(pose_win_dl, grade_win_dl)
+    agreement_ol, n_both_ol, _ = _pair(pose_win_ol, grade_win_ol)
+    return {
+        "agreement_dl": agreement_dl,
+        "n_both_dl": n_both_dl,
+        "agreement_ol": agreement_ol,
+        "n_both_ol": n_both_ol,
+        "contingency_dl": contingency_dl,
+        "note": "corrected pose (passed OR bull rush) vs analyst film grade, on reps with both",
+    }
+
+
 # ----------------------------------------------------------------------------------
 # Main
 # ----------------------------------------------------------------------------------
@@ -697,7 +800,8 @@ def main():
     ap.add_argument("--no-stamp", action="store_true")
     ap.add_argument("--outcome", choices=["pose", "charting"], default="pose",
                     help="deprecated/ignored: both outcomes are always computed (grades PRIMARY "
-                         "via win_offense/win_defense PROVISIONAL_P1_v1; corrected pose SECONDARY)")
+                         "via win_offense/win_defense (the analyst film grade); corrected pose "
+                         "SECONDARY)")
     ap.add_argument("--n-shuffles", type=int, default=N_SHUFFLES)
     ap.add_argument("--n-boot", type=int, default=N_BOOT)
     args = ap.parse_args()
@@ -737,7 +841,7 @@ def main():
         charting_win_dl[rid] = _as_float_or_none(r.get("win_defense"))
 
     # ---- outcome variables (both computed: grades PRIMARY, corrected pose SECONDARY) ----
-    # charting = analyst label PROVISIONAL_P1_v1 (2026 only) -- PRIMARY (Conor: "go against the grades").
+    # charting = the analyst film grade (2026 only) -- PRIMARY (Conor: "go against the grades").
     # pose = corrected objective body3d-derived "passed OR bull rush" (spans all years) -- SECONDARY.
     if args.outcome != "pose":
         log(f"--outcome={args.outcome}: ignored; both outcomes are always computed "
@@ -859,6 +963,28 @@ def main():
         joint, static, rep_coupled, charting_win_ol, charting_win_dl, folds, n_folds, feat_names)
     pose_metrics_loyo, pose_fold_skips = _run_outcome_prediction(
         joint, static, rep_coupled, pose_win_ol, pose_win_dl, folds, n_folds, feat_names)
+
+    # ---- within-2026 held-out grade schemes (grades are 2026-only, so LOYO degenerates) ----
+    folds_pd, pd_report = build_player_disjoint_folds(reps)
+    folds_ldo, ldo_report = build_leave_day_folds(reps)
+    rep_coupled_pd = _coupled_features_by_fold(
+        joint, folds_pd, K_OL, K_DL, ol_mean, ol_std, dl_mean, dl_std,
+        prefit_coupled=coupled_model if len(folds_pd) <= 1 else None)
+    rep_coupled_ldo = _coupled_features_by_fold(
+        joint, folds_ldo, K_OL, K_DL, ol_mean, ol_std, dl_mean, dl_std,
+        prefit_coupled=coupled_model if len(folds_ldo) <= 1 else None)
+    charting_metrics_pd, charting_skips_pd = _run_outcome_prediction(
+        joint, static, rep_coupled_pd, charting_win_ol, charting_win_dl, folds_pd,
+        len(folds_pd), feat_names, fold_mode_label="player_disjoint")
+    charting_metrics_ldo, charting_skips_ldo = _run_outcome_prediction(
+        joint, static, rep_coupled_ldo, charting_win_ol, charting_win_dl, folds_ldo,
+        len(folds_ldo), feat_names, fold_mode_label="leave_day_out")
+    pose_grade_agreement = build_pose_grade_agreement(pose_win_dl, pose_win_ol,
+                                                      charting_win_ol, charting_win_dl)
+    pose_grade_agreement["bull_threshold_m"] = _round(pose_report.get("bull_threshold_m"))
+    log(f"player_disjoint folds: n_groups={pd_report['n_groups']} n_folds={pd_report['n_folds']}")
+    log(f"leave_day_out folds: n_days={ldo_report['n_days']}")
+
     pose_years = sorted({rep_year[rid] for rid in pose_win_ol if rid in rep_year})
     diagnostic = _viterbi_diagnostic(joint, pose_win_ol, pose_win_dl, sc_ol, sc_dl,
                                      ol_mean, ol_std, dl_mean, dl_std, K_OL, K_DL)
@@ -886,13 +1012,14 @@ def main():
                                    "and years are player-disjoint by construction"},
         "outcome_prediction": {
             "outcome": "charting_primary_pose_secondary",
-            "outcome_note": ("PRIMARY = analyst film grades PROVISIONAL_P1_v1 (2026 only; "
+            "outcome_note": ("PRIMARY = the analyst film grade (2026 only; "
                              "Conor: 'just go against the grades'); SECONDARY = corrected "
                              "objective pose outcome (passed OR bull rush, all years)"),
             "pose_outcome": pose_report,
+            "pose_grade_agreement": pose_grade_agreement,
             "outcomes": {
                 "charting": {
-                    "note": "PRIMARY: analyst film grades (PROVISIONAL_P1_v1).",
+                    "note": "PRIMARY: the analyst film grade.",
                     "label": {"OL": "win_offense", "DL": "win_defense"},
                     "coverage": {
                         "n_reps_label_ol": n_lab_ol,
@@ -903,6 +1030,10 @@ def main():
                     "metrics_in_sample": charting_metrics_in_sample,
                     "metrics_loyo": charting_metrics_loyo,
                     "fold_skips_loyo": charting_fold_skips,
+                    "metrics_player_disjoint": charting_metrics_pd,
+                    "fold_skips_player_disjoint": charting_skips_pd,
+                    "metrics_leave_day_out": charting_metrics_ldo,
+                    "fold_skips_leave_day_out": charting_skips_ldo,
                 },
                 "pose": {
                     "note": "SECONDARY: corrected objective pose outcome (passed OR bull rush).",
@@ -1054,7 +1185,8 @@ def _run_outcome_prediction_in_sample(joint, static, rep_coupled, win_ol, win_dl
     return metrics
 
 
-def _run_outcome_prediction(joint, static, rep_coupled, win_ol, win_dl, folds, n_folds, feat_names):
+def _run_outcome_prediction(joint, static, rep_coupled, win_ol, win_dl, folds, n_folds, feat_names,
+                            fold_mode_label="leave_one_year_out"):
     """Nested leave-one-year-out outcome prediction; degenerate folds are skipped, never a crash.
 
     A held-out fold with 0 labelled samples, a single outcome class in the held-out set, or a
@@ -1145,7 +1277,7 @@ def _run_outcome_prediction(joint, static, rep_coupled, win_ol, win_dl, folds, n
                     metrics.append({"role": role, "feature_set": fset, "model": mn,
                                     "roc_auc": _round(auc), "brier": _round(brier),
                                     "log_loss": _round(ll), "n": int(ok.sum()),
-                                    "fold_mode": "leave_one_year_out"})
+                                    "fold_mode": fold_mode_label})
     return metrics, fold_skips
 
 
@@ -1187,8 +1319,8 @@ def _viterbi_diagnostic(joint, win_ol, win_dl, sc_ol, sc_dl, ol_mean, ol_std, dl
 # Bootstrap + QC
 # ----------------------------------------------------------------------------------
 def _bootstrap_rate(joint, ol_argmax, dl_argmax, z_hyp, w_hyp, K_OL, K_DL, n_boot):
-    ol_pid = [j["player_id_ol"] for j in joint]
-    dl_pid = [j["player_id_dl"] for j in joint]
+    ol_pid = [(j["year"], j["player_id_ol"]) for j in joint]
+    dl_pid = [(j["year"], j["player_id_dl"]) for j in joint]
     rng = np.random.default_rng(SEED)
 
     def _compute(idx):
@@ -1198,8 +1330,8 @@ def _bootstrap_rate(joint, ol_argmax, dl_argmax, z_hyp, w_hyp, K_OL, K_DL, n_boo
 
     def _cluster_boot(pids):
         clusters = defaultdict(list)
-        for i, p in enumerate(pids):
-            clusters[p if p is not None else f"__missing_{i}"].append(i)
+        for i, (year, p) in enumerate(pids):
+            clusters[(year, p) if p is not None else (year, "__missing__", i)].append(i)
         keys = list(clusters.keys())
         vals = np.zeros(n_boot)
         for b in range(n_boot):
@@ -1295,7 +1427,7 @@ def _write_report(block):
     legacy_metrics = block["outcome_prediction"].get("metrics") or []
 
     cov = charting.get("coverage") or {}
-    lines += ["## Outcome prediction — grades (PRIMARY, analyst film grade PROVISIONAL_P1_v1)", "",
+    lines += ["## Outcome prediction — grades (PRIMARY, the analyst film grade)", "",
               f"- coverage: OL {cov.get('n_reps_label_ol')} / DL {cov.get('n_reps_label_dl')} "
               f"labelled reps; years {cov.get('years')}",
               f"- note: {cov.get('note', '')}", "",
@@ -1305,6 +1437,14 @@ def _write_report(block):
     lines += _metrics_table(charting.get("metrics_loyo") or [])
     n_skip = len(charting.get("fold_skips_loyo") or [])
     lines.append(f"- charting LOYO degenerate fold skips: {n_skip}")
+    lines += ["", "### Player-disjoint (GroupKFold by year-scoped OL identity, within-year held-out)", ""]
+    lines += _metrics_table(charting.get("metrics_player_disjoint") or [])
+    n_skip_pd = len(charting.get("fold_skips_player_disjoint") or [])
+    lines.append(f"- charting player-disjoint degenerate fold skips: {n_skip_pd}")
+    lines += ["", "### Leave-day-out (one fold per date)", ""]
+    lines += _metrics_table(charting.get("metrics_leave_day_out") or [])
+    n_skip_ldo = len(charting.get("fold_skips_leave_day_out") or [])
+    lines.append(f"- charting leave-day-out degenerate fold skips: {n_skip_ldo}")
     lines += ["", "## Outcome prediction — corrected pose (SECONDARY, passed OR bull rush, all years)", ""]
     pr = block["outcome_prediction"].get("pose_outcome") or {}
     lines.append(f"- pose outcome: {pr.get('n_reps_with_pose_outcome')} reps; "
@@ -1316,6 +1456,11 @@ def _write_report(block):
     lines += _metrics_table(pose_metrics or [])
     n_skip_pose = len(pose.get("fold_skips_loyo") or [])
     lines.append(f"- pose LOYO degenerate fold skips: {n_skip_pose}")
+
+    pga = block["outcome_prediction"].get("pose_grade_agreement") or {}
+    lines += ["", "## Pose<->grade agreement (corrected pose vs analyst film grade, on reps with both)", ""]
+    lines.append(f"- DL: agreement={pga.get('agreement_dl')} (n_both={pga.get('n_both_dl')}); "
+                 f"OL: agreement={pga.get('agreement_ol')} (n_both={pga.get('n_both_ol')})")
 
     lines += ["", "## Transition hypotheses (pre-registered in hypotheses.md)", "",
               "| id | OL state | DL state | observed | marginal | p (shuffle) | Holm p | CI (wider) |",

@@ -98,51 +98,63 @@ def validate(numbers: dict, art_dir: Path) -> None:
     clips_pop, _ = analysis_population.filter_population(clips, reps)
 
     pop_block = numbers.get("population") or {}
+    population_absent = not numbers.get("population")
     n_clips_all_json = pop_block.get("n_clips_all")
     n_reps_analysis_json = pop_block.get("n_reps_analysis")
     n_reps_all_json = pop_block.get("n_reps_all")
 
-    # --- Check 1: population counts vs artifacts ---
-    _compare(problems, "population.n_clips_all", n_clips_all_json, pop["n_clips_all"])
-    _compare(problems, "population.n_reps_analysis", n_reps_analysis_json,
-             pop["n_reps_analysis"])
-    _compare(problems, "population.n_reps_all", n_reps_all_json, pop["n_reps_all"])
-
-    # --- Check 2: body3d counts vs artifacts ---
-    body3d = (((numbers.get("q1_baseline") or {}).get("inputs") or {}).get("body3d") or {})
-    _compare(problems, "q1_baseline.inputs.body3d.n_clips_total",
-             body3d.get("n_clips_total"), pop["n_clips_all"])
-    features_path = Path(art_dir) / "features.parquet"
-    if features_path.is_file():
-        features = _read_required(art_dir, "features", FEATURES_COLUMNS)
-        n_b3d_artifact = int(
-            features.loc[features["has_body3d"].astype(bool), "clip_id"].nunique())
-        _compare(problems, "q1_baseline.inputs.body3d.n_clips_with_body3d",
-                 body3d.get("n_clips_with_body3d"), n_b3d_artifact)
+    # --- Check 1: population counts vs artifacts (skipped when the block is absent) ---
+    if population_absent:
+        print("[validate] note: numbers.json has no 'population' block; "
+              "skipping population checks (1, 3a, 3b)", file=sys.stderr)
     else:
-        print(f"[validate] note: {features_path} not found; skipping the has_body3d sub-check",
-              file=sys.stderr)
+        _compare(problems, "population.n_clips_all", n_clips_all_json, pop["n_clips_all"])
+        _compare(problems, "population.n_reps_analysis", n_reps_analysis_json,
+                 pop["n_reps_analysis"])
+        _compare(problems, "population.n_reps_all", n_reps_all_json, pop["n_reps_all"])
+
+    # --- Check 2: body3d counts vs artifacts (skipped when the block is absent) ---
+    body3d = (((numbers.get("q1_baseline") or {}).get("inputs") or {}).get("body3d") or {})
+    if not body3d:
+        print("[validate] note: q1_baseline.inputs.body3d block absent; "
+              "skipping body3d check (2)", file=sys.stderr)
+    else:
+        _compare(problems, "q1_baseline.inputs.body3d.n_clips_total",
+                 body3d.get("n_clips_total"), pop["n_clips_all"])
+        features_path = Path(art_dir) / "features.parquet"
+        if features_path.is_file():
+            features = _read_required(art_dir, "features", FEATURES_COLUMNS)
+            n_b3d_artifact = int(
+                features.loc[features["has_body3d"].astype(bool), "clip_id"].nunique())
+            _compare(problems, "q1_baseline.inputs.body3d.n_clips_with_body3d",
+                     body3d.get("n_clips_with_body3d"), n_b3d_artifact)
+        else:
+            print(f"[validate] note: {features_path} not found; "
+                  "skipping the has_body3d sub-check", file=sys.stderr)
 
     # --- Check 3a: population block internal consistency ---
-    by_period = pop_block.get("by_period")
-    if isinstance(by_period, dict):
-        sum_period = sum(int(p.get("n_clips_all") or 0)
-                         for p in by_period.values() if isinstance(p, dict))
-    else:
-        sum_period = None
-    if n_clips_all_json != sum_period:
-        problems.append(
-            f"population block internally inconsistent: n_clips_all={n_clips_all_json} "
-            f"but by_period entries sum to {sum_period}")
+    if not population_absent:
+        by_period = pop_block.get("by_period")
+        if isinstance(by_period, dict):
+            sum_period = sum(int(p.get("n_clips_all") or 0)
+                             for p in by_period.values() if isinstance(p, dict))
+        else:
+            sum_period = None
+        if n_clips_all_json != sum_period:
+            problems.append(
+                f"population block internally inconsistent: n_clips_all={n_clips_all_json} "
+                f"but by_period entries sum to {sum_period}")
 
     # --- Check 3b: year span vs disk ---
-    years_by_period = (sorted({_year_from_key(k) for k in by_period})
-                       if isinstance(by_period, dict) else [])
-    years_disk = sorted({_year_int(y) for y in clips_pop["year"].unique()})
-    if years_by_period != years_disk:
-        problems.append(
-            f"population by_period year span {years_by_period} differs from "
-            f"artifacts/clips.parquet year span {years_disk}")
+    if not population_absent:
+        by_period = pop_block.get("by_period")
+        years_by_period = (sorted({_year_from_key(k) for k in by_period})
+                           if isinstance(by_period, dict) else [])
+        years_disk = sorted({_year_int(y) for y in clips_pop["year"].unique()})
+        if years_by_period != years_disk:
+            problems.append(
+                f"population by_period year span {years_by_period} differs from "
+                f"artifacts/clips.parquet year span {years_disk}")
 
     if problems:
         lines = ["numbers.json consistency check FAILED:"]

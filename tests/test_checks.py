@@ -4920,9 +4920,11 @@ class TestTimeUntilBeaten(unittest.TestCase):
             pq.write_table(pa.Table.from_pandas(reps), Path(tmp) / "reps.parquet")
             block = m.compute_scouting(art_dir=Path(tmp))
         by_id = {p["player_id_offense"]: p for p in block["players"]}
-        # p2 median = mean(2.0, 0.5) = 1.25 > p1 median 1.0 -> p2 ranks 1st
+        # p2 (2 reps) ranks 1st; p1 (1 rep) is below MIN_REPS_PER_BLOCKER -> unranked
         self.assertEqual(by_id["p2"]["rank"], 1)
-        self.assertEqual(by_id["p1"]["rank"], 2)
+        self.assertTrue(by_id["p2"]["ranked"])
+        self.assertIsNone(by_id["p1"]["rank"])
+        self.assertFalse(by_id["p1"]["ranked"])
         self.assertEqual(by_id["p2"]["n_reps"], 2)
         self.assertAlmostEqual(by_id["p2"]["median_s"], 1.25, places=6)
         self.assertEqual(by_id["p2"]["win_rate"], 1.0)

@@ -40,6 +40,7 @@ OUT = Path(os.environ.get("SHRINE_OUTPUTS", str(REPO / "outputs")))
 
 SEED = 42
 CAP_S = 3.0
+MIN_REPS_PER_BLOCKER = 2
 CSV_NAME = "players_time_until_beaten.csv"
 FIG_NAME = "time_until_beaten.png"
 
@@ -96,6 +97,33 @@ def _as_float_or_none(v):
     except (TypeError, ValueError):
         pass
     return float(v)
+
+
+def player_label(pid):
+    """Readable blocker label from the raw `{team}_{side}_{jersey}` player id.
+
+    'west_offense_53' -> 'West OL #53' (side offence = OL, defence = DL).  Returns the
+    raw string unchanged when it does not split into team_side_jersey."""
+    if pid is None:
+        return None
+    s = str(pid)
+    parts = s.split("_")
+    if len(parts) >= 3:
+        team, side = parts[0], parts[1]
+        jersey = "_".join(parts[2:])
+        side_label = {"offense": "OL", "defense": "DL"}.get(side, side)
+        return f"{team.capitalize()} {side_label} #{jersey}"
+    return s
+
+
+def _ci_boot(vals):
+    """2.5/97.5 percentile interval of finite values; (None, None) when none are finite."""
+    v = np.asarray(vals, dtype=np.float64)
+    v = v[np.isfinite(v)]
+    if v.size == 0:
+        return (None, None)
+    lo, hi = np.percentile(v, [2.5, 97.5])
+    return (float(lo), float(hi))
 
 
 def _require_input(name):
@@ -163,6 +191,15 @@ def compute_scouting(art_dir=None):
     if missing:
         raise KeyError(f"reps.parquet is missing required column(s) {missing}")
 
+    # separation threshold = q75 of the pooled DL-OL hip separation over the window
+    # (already a column in outcomes.parquet; absent/all-NaN -> None, never a crash).
+    sep_threshold_m = None
+    if "sep_threshold_m" in oc.columns:
+        vals = pd.to_numeric(oc["sep_threshold_m"], errors="coerce").to_numpy(dtype=np.float64)
+        vals = vals[np.isfinite(vals)]
+        if vals.size:
+            sep_threshold_m = float(np.median(vals))
+
     rep_rows, clip_report = build_rep_time_until_beaten(oc)
 
     # join outcomes -> reps by rep_id for year + blocker id + grade
@@ -192,33 +229,44 @@ def compute_scouting(art_dir=None):
         mean_s = np.mean([r["mean_s"] for r in rows])
         median_s = float(np.median([r["mean_s"] for r in rows]))
         n_censored = int(sum(r["n_censored"] for r in rows))
+        n_reps = int(len(rows))
         grades = [r["win_offense"] for r in rows if r["win_offense"] is not None]
         win_rate = float(np.mean(grades)) if grades else None
         players.append({
             "year": int(year) if year is not None else None,
             "player_id_offense": pid,
-            "n_reps": int(len(rows)),
+            "player_label": player_label(pid),
+            "n_reps": n_reps,
+            "ranked": bool(n_reps >= MIN_REPS_PER_BLOCKER),
             "median_s": median_s,
             "mean_s": float(mean_s),
             "n_censored": n_censored,
             "win_rate": win_rate,
         })
 
-    # rank by median time_until_beaten desc (longer = better blocker)
-    if players:
-        order = sorted(range(len(players)), key=lambda i: (-players[i]["median_s"], players[i]["player_id_offense"]))
+    # rank by median time_until_beaten desc (longer = better blocker); only blockers with
+    # >= MIN_REPS_PER_BLOCKER reps are ranked (REPORTING, not a gate: thin players stay in
+    # the table with rank=None).
+    ranked_idx = [i for i, p in enumerate(players) if p["ranked"]]
+    if ranked_idx:
+        order = sorted(ranked_idx, key=lambda i: (-players[i]["median_s"],
+                                                  str(players[i]["player_id_offense"])))
         for rank, i in enumerate(order, start=1):
             players[i]["rank"] = rank
-    players.sort(key=lambda p: p["rank"] if p.get("rank") is not None else len(players) + 1)
+    for p in players:
+        p.setdefault("rank", None)
+    players.sort(key=lambda p: (p["rank"] is None, p["rank"] if p["rank"] is not None
+                                else len(players) + 1, str(p["player_id_offense"])))
     for p in players:
         p["median_s"] = _round(p["median_s"])
         p["mean_s"] = _round(p["mean_s"])
         p["win_rate"] = _round(p["win_rate"])
 
-    # Spearman correlation (rep-level) between time_until_beaten and win_offense
-    graded = [(r["mean_s"], r["win_offense"]) for r in rep_rows.values()
-              if r["mean_s"] is not None and r["win_offense"] is not None]
-    spearman = _spearman_check(graded)
+    # Spearman correlation (player-clustered) between time_until_beaten and win_offense
+    graded_rows = [r for r in rep_rows.values()
+                   if r["mean_s"] is not None and r["win_offense"] is not None]
+    graded = [(r["mean_s"], r["win_offense"]) for r in graded_rows]
+    spearman = _spearman_check_clustered(graded_rows)
 
     # mean time_until_beaten for graded winners vs losers (rep-level)
     winners = [s for s, w in graded if w > 0.0]
@@ -231,19 +279,26 @@ def compute_scouting(art_dir=None):
         "mean_s_loser": _round(float(np.mean(losers))) if losers else None,
     }
 
+    n_blockers_below_min_reps = int(sum(1 for p in players if not p["ranked"]))
+    sep_str = (f"{sep_threshold_m:g}" if sep_threshold_m is not None else "n/a")
     return {
         "meta": {"generated_by": "src/08_scouting.py", "seed": SEED,
-                 "cap_s": CAP_S},
+                 "cap_s": CAP_S, "min_reps_per_blocker": MIN_REPS_PER_BLOCKER,
+                 "sep_threshold_m": _round(sep_threshold_m)},
         "definition": ("time_until_beaten = time_to_separation_s (time after contact until the "
                        "DL-OL hip separation first reaches the separation threshold); censored "
                        "clips are capped at 3.0 s and flagged. Rep-level = mean over clips. "
-                       "Per blocker = median/mean over reps, ranked longest-first."),
+                       "Per blocker = median/mean over reps, ranked longest-first. "
+                       f"separation threshold = q75 of the pooled DL-OL hip separation over the "
+                       f"window; {sep_str} m. Blockers are ranked only with >= "
+                       f"{MIN_REPS_PER_BLOCKER} reps (rank=None below that)."),
         "coverage": {
             "n_clips": int(len(oc)),
             "n_clips_with_time": clip_report["n_clips"],
             "n_censored_clips": clip_report["n_censored_clips"],
             "n_reps_with_time": int(len(rep_rows)),
             "n_blockers": int(len(players)),
+            "n_blockers_below_min_reps": n_blockers_below_min_reps,
             "n_graded_reps": int(len(graded)),
         },
         "spearman_time_vs_grade": spearman,
@@ -267,18 +322,92 @@ def _spearman_check(graded):
             "n": int(len(graded))}
 
 
+def _spearman_check_clustered(graded):
+    """Player-clustered Spearman(time_until_beaten, win_offense).
+
+    `graded` is a list of dicts {mean_s, win_offense, year, player_id_offense} (one per
+    graded rep).  Computes the rep-level Spearman rho as today (naive p kept as `p_naive`),
+    then (a) a player-clustered PERMUTATION p-value -- permute the win outcomes across
+    year-scoped blockers (block-permute by player identity, B=2000, seed 42), p = share of
+    |rho_perm| >= |rho_obs|; and (b) a player-clustered bootstrap 95% CI of rho (resample
+    blockers, seed 42, B=2000).  When n_blockers < 2 or a single outcome class, returns
+    estimable=False with the reason -- never a crash."""
+    B = 2000
+    s = np.asarray([r["mean_s"] for r in graded], dtype=np.float64)
+    w = np.asarray([r["win_offense"] for r in graded], dtype=np.float64)
+    n_reps = int(len(graded))
+    blockers = defaultdict(list)
+    for i, r in enumerate(graded):
+        pid = r.get("player_id_offense")
+        key = (r.get("year"), pid) if pid is not None else ("__missing__", i)
+        blockers[key].append(i)
+    n_blockers = int(len(blockers))
+    base = {"estimable": False, "rho": None, "p_naive": None, "p": None, "p_clustered": None,
+            "ci_lo": None, "ci_hi": None, "n_reps": n_reps, "n": n_reps, "n_blockers": n_blockers}
+    if n_reps < 2:
+        base["reason"] = f"n={n_reps} < 2 graded reps"
+        return base
+    if len(np.unique(w)) < 2:
+        base["reason"] = "single outcome class (all graded reps share one win/loss label)"
+        return base
+    rho, p_naive = stats.spearmanr(s, w)
+    base["rho"] = _round(rho)
+    base["p_naive"] = _round(p_naive)
+    base["p"] = _round(p_naive)
+    if n_blockers < 2:
+        base["reason"] = f"n_blockers={n_blockers} < 2 (player clustering not estimable)"
+        return base
+
+    rng = np.random.default_rng(SEED)
+    keys = sorted(blockers.keys(), key=str)
+    order_idx = np.concatenate([blockers[k] for k in keys]).astype(np.int64)
+    sizes = [len(blockers[k]) for k in keys]
+    cum = np.cumsum(sizes)[:-1]
+    flat = w[order_idx]
+    blocks = np.split(flat, cum) if len(cum) else [flat]
+    obs = abs(rho)
+
+    # (a) block-permute the win outcomes across blockers
+    perm_rhos = np.empty(B)
+    for b in range(B):
+        order = rng.permutation(len(keys))
+        shuffled = np.concatenate([blocks[j] for j in order])
+        w_perm = np.empty_like(w)
+        w_perm[order_idx] = shuffled
+        perm_rhos[b] = abs(stats.spearmanr(s, w_perm)[0])
+    p_clustered = float((perm_rhos >= obs - 1e-12).mean())
+
+    # (b) player-clustered bootstrap of rho (resample blockers)
+    boot_rhos = np.empty(B)
+    for b in range(B):
+        j = rng.integers(0, len(keys), size=len(keys))
+        rep_idx = np.concatenate([blockers[keys[jj]] for jj in j]).astype(np.int64)
+        if len(np.unique(w[rep_idx])) < 2:
+            boot_rhos[b] = np.nan
+        else:
+            boot_rhos[b] = stats.spearmanr(s[rep_idx], w[rep_idx])[0]
+    ci_lo, ci_hi = _ci_boot(boot_rhos)
+
+    base.update({"estimable": True, "reason": None, "p_clustered": _round(p_clustered),
+                 "ci_lo": _round(ci_lo), "ci_hi": _round(ci_hi)})
+    return base
+
+
 def write_csv(players, out_dir):
     out_dir = Path(out_dir) if out_dir is not None else OUT
     path = out_dir / CSV_NAME
     out_dir.mkdir(parents=True, exist_ok=True)
-    fieldnames = ["rank", "year", "player_id_offense", "n_reps", "median_s", "mean_s",
-                  "n_censored", "win_rate"]
+    fieldnames = ["rank", "ranked", "year", "player_id_offense", "player", "n_reps",
+                  "median_s", "mean_s", "n_censored", "win_rate"]
     with path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=fieldnames)
         w.writeheader()
         for p in players:
-            row = {"rank": p.get("rank"), "year": p.get("year"),
-                   "player_id_offense": p["player_id_offense"], "n_reps": p["n_reps"],
+            row = {"rank": p.get("rank"), "ranked": p.get("ranked"),
+                   "year": p.get("year"),
+                   "player_id_offense": p["player_id_offense"],
+                   "player": p.get("player_label") or player_label(p["player_id_offense"]),
+                   "n_reps": p["n_reps"],
                    "median_s": _round(p["median_s"]), "mean_s": _round(p["mean_s"]),
                    "n_censored": p["n_censored"], "win_rate": _round(p["win_rate"])}
             w.writerow(row)
@@ -295,7 +424,8 @@ def write_figure(players, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(8, max(3, 0.28 * max(len(players), 1) + 1.2)))
     if players:
-        labels = [f"{p.get('year')} {p['player_id_offense']}" for p in players]
+        labels = [p.get("player_label") or player_label(p["player_id_offense"])
+                  for p in players]
         vals = [p["median_s"] for p in players]
         y = np.arange(len(players))
         ax.barh(y, vals, color="tab:blue", alpha=0.85)

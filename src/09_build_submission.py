@@ -39,7 +39,7 @@ STATE_NAME_FALLBACK = {
     ("OL", 2): "tight / coiled set",
     ("DL", 0): "high-hand active",
     ("DL", 1): "high-hand set / patient",
-    ("DL", 2): "low-hand violent counter",
+    ("DL", 2): "low-hand counter",
     ("DL", 3): "low-hand loaded",
 }
 STATE_READ_FALLBACK = {
@@ -102,6 +102,18 @@ def _ci(lo, hi, nd=3):
     if lo is None or hi is None:
         return "n/a"
     return f"{_s(lo, nd)} to {_s(hi, nd)}"
+
+
+def player_label(pid):
+    """Readable blocker label: 'west_offense_53' -> 'West OL #53'."""
+    if pid is None:
+        return "n/a"
+    s = str(pid)
+    parts = s.split("_")
+    if len(parts) >= 3:
+        side = {"offense": "OL", "defense": "DL"}.get(parts[1], parts[1])
+        return f"{parts[0].capitalize()} {side} #{'_'.join(parts[2:])}"
+    return s
 
 
 def _load_numbers():
@@ -409,6 +421,15 @@ def build_data(numbers):
     ct_rev = ct.get("reverse") or {}
     d["ct_patient_to_coiled"] = _pct(_dig(ct_rev, "patient_to_coiled", "rate"), 1)
     d["ct_ol_marginal_coiled"] = _pct(_dig(ct_rev, "ol_marginal_coiled", "rate"), 1)
+    ct_matched = ct.get("matched") or {}
+    d["matched_baseline_patient_pct"] = _pct(ct_matched.get("matched_baseline_patient"), 1)
+    d["matched_baseline_counter_pct"] = _pct(ct_matched.get("matched_baseline_counter"), 1)
+    d["matched_n_coiled"] = _s(ct_matched.get("matched_n_coiled"))
+    _mp_ci = ct_matched.get("matched_baseline_patient_ci")
+    d["matched_baseline_patient_ci"] = _ci(
+        _mp_ci[0] if isinstance(_mp_ci, list) and len(_mp_ci) >= 2 else None,
+        _mp_ci[1] if isinstance(_mp_ci, list) and len(_mp_ci) >= 2 else None,
+    )
 
     # ---- scouting time_until_beaten ----
     scouting = numbers.get("scouting") or {}
@@ -419,10 +440,13 @@ def build_data(numbers):
     d["ttub_n_graded"] = _s(ttub_cov.get("n_graded_reps"))
     sp = ttub.get("spearman_time_vs_grade") or {}
     d["ttub_spearman"] = _s(sp.get("rho"), 3)
-    d["ttub_spearman_p"] = _s(sp.get("p"), 4)
+    d["ttub_spearman_p"] = _s(sp.get("p_clustered"), 4)
     d["ttub_spearman_estimable"] = bool(sp.get("estimable"))
     if sp.get("estimable"):
-        d["ttub_spearman_text"] = (f"rho = {_s(sp.get('rho'), 3)} (p = {_s(sp.get('p'), 4)})")
+        _ci_txt = _ci(sp.get("ci_lo"), sp.get("ci_hi"), 3)
+        d["ttub_spearman_text"] = (f"rho = {_s(sp.get('rho'), 3)} (clustered p = "
+                                   f"{_s(sp.get('p_clustered'), 4)}, 95% CI {_ci_txt}, "
+                                   f"n = {sp.get('n_reps')} reps / {sp.get('n_blockers')} blockers)")
     else:
         _reason = sp.get("reason") or "fewer than 2 graded reps or a single outcome class"
         d["ttub_spearman_text"] = f"not estimable ({_reason})"
@@ -431,8 +455,37 @@ def build_data(numbers):
     d["ttub_loser_mean"] = _s(wl.get("mean_s_loser"), 2)
     d["players"] = ttub.get("players") or []
 
+    # ---- posture contrast (longest vs shortest blockers) ----
+    pc = scouting.get("posture_contrast") or {}
+    d["posture_contrast_text"] = _posture_contrast_text(pc)
+
     d["all_metrics"] = all_metrics
     return d
+
+
+def _posture_contrast_text(pc):
+    """Section-6 contrast paragraph from scouting.posture_contrast (never invents numbers)."""
+    ml = pc.get("mean_share_long")
+    ms = pc.get("mean_share_short")
+    delta = pc.get("delta")
+    if not pc or ml is None or ms is None or delta is None:
+        return (pc.get("note") or
+                "Posture contrast between the longest- and shortest-lasting blockers is not "
+                "estimable on this data.")
+    if max(abs(d) for d in delta) < 1e-9:
+        return ("Posture contrast between the longest- and shortest-lasting blockers is not "
+                "estimable on this data (no difference in state shares).")
+    names = pc.get("state_names") or ["extended punch", "neutral/engaged", "tight/coiled set"]
+    top_idx = max(range(len(delta)), key=lambda i: delta[i])
+    bot_idx = min(range(len(delta)), key=lambda i: delta[i])
+    top_name = names[top_idx] if top_idx < len(names) else f"state {top_idx}"
+    bot_name = names[bot_idx] if bot_idx < len(names) else f"state {bot_idx}"
+    top_read = STATE_READ_FALLBACK.get(("OL", top_idx), "")
+    return (f"Comparing the blockers who hold out longest against those beaten fastest: the "
+            f"longest-lasting blockers spend {_pct(ml[top_idx], 1)} of the rep in {top_name} "
+            f"(vs {_pct(ms[top_idx], 1)} for the shortest), while the shortest-lasting spend "
+            f"{_pct(ms[bot_idx], 1)} in {bot_name} (vs {_pct(ml[bot_idx], 1)}). On film, look "
+            f"for {top_read} early in the rep.")
 
 
 # --------------------------------------------------------------------------------------
@@ -445,8 +498,10 @@ def _inline_md(txt):
     return txt
 
 
-def _md_to_html(md, figures):
+def _md_to_html(md, figures, appendix=None):
     out = []
+    fig_lookup = {fi["key"]: fi for fi in figures}
+    app_lookup = {fi["key"]: fi for fi in (appendix or [])}
     lines = md.split("\n")
     i = 0
     open_ul = False
@@ -473,7 +528,11 @@ def _md_to_html(md, figures):
         m = re.match(r"^\[\[FIG:([a-z_0-9]+)\]\]$", s)
         if m:
             flush_para(); close_list()
-            out.append(_figure_html(m.group(1), figures))
+            key = m.group(1)
+            if key in fig_lookup:
+                out.append(_figure_html(key, figures))
+            elif key in app_lookup:
+                out.append(_appendix_figure_html(app_lookup[key]))
             i += 1; continue
         if s.startswith("|") and i + 1 < len(lines) and re.match(r"^[\s|\-:]+$", lines[i + 1].strip()):
             flush_para(); close_list()
@@ -518,26 +577,34 @@ def _md_to_html(md, figures):
 
 def _figures():
     return [
-        {"key": "q1_baseline_proxy", "file": "q1_baseline_proxy.png",
-         "title": "Static contact baseline (own-player pose): win rate by posture at contact"},
-        {"key": "q1_baseline_primary", "file": "q1_baseline_primary.png",
-         "title": "Shared-frame contact baseline (pad level / hand placement): win rate by pad "
-                  "advantage and hand inside at contact"},
         {"key": "body_model_states", "file": "body_model_states.png",
          "title": "Representative 26-joint 3D pose for each HMM posture (one example per state)"},
         {"key": "coupling_heatmap", "file": "coupling_heatmap.png",
          "title": "Conditional rusher next-posture given blocker posture (coiled row "
                   "highlighted), against the marginal baseline"},
         {"key": "coupling_figure", "file": "coupling_figure.png",
-         "title": "The one coupling that holds: a coiled blocker set invites a patient rusher "
-                  "and suppresses the violent counter (26-joint postures, observed vs baseline)"},
+         "title": "The one coupling that holds: a coiled blocker set is followed by a patient "
+                  "rusher and suppresses the low-hand counter (26-joint postures, observed vs "
+                  "baseline)"},
+        {"key": "q1_baseline_proxy", "file": "q1_baseline_proxy.png",
+         "title": "Static contact baseline (own-player pose): win rate by posture at contact"},
+        {"key": "q1_baseline_primary", "file": "q1_baseline_primary.png",
+         "title": "Shared-frame contact baseline (pad level / hand placement): win rate by pad "
+                  "advantage and hand inside at contact"},
+        {"key": "time_until_beaten", "file": "time_until_beaten.png",
+         "title": "Blockers ranked by median time until beaten (longer = better blocker)"},
+        {"key": "posture_contrast", "file": "posture_contrast.png",
+         "title": "OL posture shares: the longest- vs shortest-lasting blockers"},
         {"key": "state_dwell", "file": "state_dwell.png",
          "title": "State dwell: consecutive-bin run length per decoded posture (by role)"},
+    ]
+
+
+def _appendix_figures():
+    return [
         {"key": "state_raster", "file": "state_raster.png",
          "title": "Decoded state timelines for three real reps, with hand height beneath and "
                   "the analyst win label"},
-        {"key": "time_until_beaten", "file": "time_until_beaten.png",
-         "title": "Blockers ranked by median time until beaten (longer = better blocker)"},
     ]
 
 
@@ -568,6 +635,20 @@ def _figure_html(key, figures):
             return (f"<figure><img src=\"{data}\" alt=\"Figure {num}\">"
                     f"<figcaption>Figure {num} - {fi['title']}</figcaption></figure>")
     return f"<p>[figure {key} not found]</p>"
+
+
+def _appendix_figure_md(fi):
+    return (f"**Appendix figure** - {fi['title']}\n\n"
+            f"![Appendix figure](../outputs/{fi['file']})")
+
+
+def _appendix_figure_html(fi):
+    data = _embed_png(fi["file"])
+    if data is None:
+        return (f"<figure><figcaption>Appendix figure - {fi['title']} "
+                f"(image missing: outputs/{fi['file']})</figcaption></figure>")
+    return (f"<figure><img src=\"{data}\" alt=\"Appendix figure\">"
+            f"<figcaption>Appendix figure - {fi['title']}</figcaption></figure>")
 
 
 def _render_body_models():
@@ -689,7 +770,7 @@ def _body_md():
 
 We read each 1-on-1 pass-rush rep as two coupled sequences of postures - one for the blocker, one
 for the rusher - where each player's next posture depends on his own current posture *and* his
-opponent's. We fit this on five seasons of Shrine Bowl practice ({n_clips} clips / {n_reps} reps)
+opponent's. We fit this on five seasons of East-West Shrine Bowl practice ({n_clips} clips / {n_reps} reps)
 and used it to answer the question a scout actually asks: does the posture sequence predict who wins
 the rep?
 
@@ -701,13 +782,13 @@ estimated because the grades are single-year, so this is a descriptive associati
 prediction.
 
 One posture-to-posture link stands out. A tight, coiled blocker set is followed by a patient
-rusher {coiled_patient_obs} of the time against a {coiled_patient_marg} baseline, and by a violent
+rusher {coiled_patient_obs} of the time against a {coiled_patient_marg} baseline, and by a low-hand
 counter only {coiled_counter_obs} (vs {coiled_counter_marg}). A timing check that matches on
 time-from-contact reports **{coupling_verdict}**: {coupling_verdict_reason}.
 
 ## 2. The grades: what they are, and what they cover
 
-The primary outcome is the analyst film grade (`PROVISIONAL_P1_v1`), the same provisional charting
+The primary outcome is the analyst film grade, the same provisional charting
 outcome the rest of the pipeline uses. A grader marks each rep win/neutral/loss for the blocker
 (`win_offense`) and the rusher (`win_defense`); the binary test is positive vs neutral/negative.
 Coverage: {n_reps_label_ol} blocker grades and {n_reps_label_dl} rusher grades, all in
@@ -722,8 +803,9 @@ and a gradient-boosted model. The full table is in the appendix.
 
 Each rep is tracked from two sources: a 26-joint pose per player (pelvis-relative, for the player's
 own angles) and, where available, a shared-camera 3D body reconstruction that places both players in
-the same frame ({n_clips_body3d} of {n_clips_total} clips). Contact is where the two meet. Each rep
-is cut into tenth-of-a-second bins, aligned to contact.
+the same frame ({n_clips_body3d} of {n_clips_total} clips). Contact is the frame where the two
+players first meet (the supplied contact marker where present, else the pose-based detector), and
+every rep is aligned to it (t = 0). Each rep is cut into tenth-of-a-second bins, aligned to contact.
 
 From the shared frame we measure the things the brief asked for directly: hand width against the
 opponent's shoulder width, how far inside each hand is placed, pad level (shoulder height above the
@@ -740,15 +822,18 @@ a rusher driving the blocker backwards without passing - as a rusher win.
 
 Instead of a single snapshot at contact, each rep is read as two running sequences of postures. The
 blocker resolves into {K_OL} postures and the rusher into {K_DL}, named below from each posture's
-average measurements.
+average measurements. Each role's postures were fit with a diagonal-Gaussian HMM (3 blocker states,
+4 rusher states) on the z-scored 3D pose features, then pinned to a canonical order by their average
+measurements (elbow angle for blockers, wrist height for rushers).
 
 {state_table_rows}
 
 [[FIG:body_model_states]]
 
-**Does the blocker's hand posture move the rusher?** Yes, in one direction. A tight, coiled blocker
-set is followed by the rusher going patient - {coiled_patient_obs} of the time against a
-{coiled_patient_marg} baseline, and going into a violent counter only {coiled_counter_obs} (vs
+**Does the blocker hand posture move the rusher?** We test one directional link: a tight, coiled
+blocker set is followed by the rusher going patient {coiled_patient_obs} of the time against a
+{matched_baseline_patient_pct} baseline matched on time-from-contact and the rusher current posture
+(CI {matched_baseline_patient_ci}, n = {matched_n_coiled}), and going into a low-hand counter only {coiled_counter_obs} (vs
 {coiled_counter_marg}).
 
 [[FIG:coupling_heatmap]]
@@ -757,9 +842,9 @@ set is followed by the rusher going patient - {coiled_patient_obs} of the time a
 
 **Timing caveat.** We re-checked this link with the deterministic Viterbi decode, stratifying the
 transitions by time-from-contact and matching on the rusher's own current posture, then asking the
-reverse question (does a patient rusher also invite a coiled blocker?). Verdict:
+reverse question (does a patient rusher also precede a coiled blocker?). Verdict:
 **{coupling_verdict}** - {coupling_verdict_reason}. This does not erase the link; it bounds how far
-the "coiled set invites the patient rusher" reading should be pushed.
+the "coiled set is followed by the patient rusher" reading should be pushed.
 
 ## 5. The static thresholds - how low is enough, and where the hands go
 
@@ -790,7 +875,7 @@ edge-of-range result, not a strong bend.
 
 ## 6. Scouting application: who holds up longest
 
-The Shrine Bowl exists to help evaluators separate the linemen who can win a rep from those who
+The East-West Shrine Bowl exists to help evaluators separate the linemen who can win a rep from those who
 cannot. We add a player-level deliverable: **time until beaten** - how long, after contact, the
 blocker keeps the rusher from separating the hips to the separation threshold (censored at the 3.0 s
 window). Blockers are ranked by their median time until beaten (longer = better).
@@ -800,7 +885,11 @@ window). Blockers are ranked by their median time until beaten (longer = better)
 Across {ttub_n_blockers} blockers ({ttub_n_reps} reps with a body3d record), the time-until-beaten
 rank correlates with the film grade at Spearman {ttub_spearman_text} among the {ttub_n_graded}
 graded reps; graded winners hold out {ttub_winner_mean} s on average vs {ttub_loser_mean} s for
-graded losers. The full ranked table is in the appendix - this is the "go watch this rep" list.
+graded losers. The top-ranked blockers are in the appendix - this is the "go watch this rep" list.
+
+[[FIG:posture_contrast]]
+
+{posture_contrast_text}
 
 ## 7. Pose outcome as a secondary check
 
@@ -808,7 +897,9 @@ The objective pose-derived outcome (rusher pelvis passing the blocker's pelvis p
 is kept as a secondary, all-years robustness check. It now also counts a bull rush: the corrected
 label is "passed OR bull rush" (bull-rush threshold {pose_bull_threshold} m; {pose_n_bull_rush}
 reps flagged bull rush, {pose_n_flipped} flipped from blocker-win to rusher-win). Leave-one-year-out
-on this corrected pose outcome is the out-of-sample robustness check in the appendix.
+on this corrected pose outcome is the out-of-sample robustness check in the appendix. The held-out
+(leave-one-year-out) test on the corrected pose outcome is at chance (ROC-AUC not distinguishable
+from 0.5), so the pose outcome is descriptive only.
 
 ## 8. Limitations
 
@@ -845,14 +936,14 @@ on this corrected pose outcome is the out-of-sample robustness check in the appe
 ### Coupling (coiled -> patient)
 
 - Tight, coiled blocker set followed by a patient rusher: {coiled_patient_obs} vs {coiled_patient_marg} baseline.
-- The same set followed by a violent counter: {coiled_counter_obs} vs {coiled_counter_marg} baseline (the counter is suppressed).
+- The same set followed by a low-hand counter: {coiled_counter_obs} vs {coiled_counter_marg} baseline (the counter is suppressed).
 - Timing check: {coupling_verdict} - {coupling_verdict_reason}.
 
 ### Coupled-vs-uncoupled log-likelihood gain
 
 Observed gain {gain_in_sample} nats/obs in-sample (null range {gain_null_range}).
 
-### Blockers ranked by time until beaten (top of the table)
+### Top-ranked blockers by time until beaten
 
 | rank | blocker | year | reps | median (s) | win rate |
 |---|---|---|---|---|---|
@@ -957,7 +1048,8 @@ def _players_table_rows(d):
     """Top blockers ranked by median time until beaten."""
     rows = []
     for p in (d.get("players") or [])[:15]:
-        rows.append(f"| {p.get('rank')} | {p.get('player_id_offense')} | {p.get('year')} | "
+        label = p.get("player_label") or player_label(p.get("player_id_offense"))
+        rows.append(f"| {p.get('rank')} | {label} | {p.get('year')} | "
                     f"{p.get('n_reps')} | {_s(p.get('median_s'), 2)} | "
                     f"{_s(p.get('win_rate'), 2)} |")
     return "\n".join(rows) if rows else "| - | - | - | - | - | - |"
@@ -977,14 +1069,17 @@ def render(d):
             body = body.replace("{" + key + "}", str(val))
 
     figures = _figures()
+    appendix = _appendix_figures()
 
     # markdown output (figures as relative-path images)
     md = body
     for fi in figures:
         md = md.replace(f"[[FIG:{fi['key']}]]", _figure_md(fi["key"], figures))
+    for fi in appendix:
+        md = md.replace(f"[[FIG:{fi['key']}]]", _appendix_figure_md(fi))
 
     # html output (figures embedded as base64)
-    html_inner = _md_to_html(body, figures)
+    html_inner = _md_to_html(body, figures, appendix)
 
     n_words = len(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html_inner)).split())
     return md, html_inner, n_words
@@ -1048,7 +1143,7 @@ def main():
     stamp = ("" if args.no_stamp else
              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     html = ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-            "<title>Shrine Bowl 1-on-1 - how low is low enough</title>\n"
+            "<title>East-West Shrine Bowl 1-on-1 - how low is low enough</title>\n"
             "<style>" + CSS + "</style>\n</head>\n<body>\n" + html_inner +
             "\n<footer style=\"margin-top:2em;font-size:9pt;color:#777;\">\n"
             "Generated by src/09_build_submission.py (seed 42) from outputs/numbers.json" +
@@ -1063,10 +1158,12 @@ def main():
     md_path.write_text(md + "\n", encoding="utf-8", newline="\n")
 
     n_figs = sum(1 for f in _figures() if (OUT / f["file"]).is_file())
+    n_app = sum(1 for f in _appendix_figures() if (OUT / f["file"]).is_file())
     log(f"wrote {html_path} ({html_path.stat().st_size} bytes)")
     log(f"wrote {md_path} ({md_path.stat().st_size} bytes)")
     log(f"main-text word count: {n_words} (limit {WORD_LIMIT})")
-    log(f"figures embedded: {n_figs} of {len(_figures())} (limit {FIGURE_LIMIT})")
+    log(f"figures embedded: {n_figs} of {len(_figures())} (limit {FIGURE_LIMIT}); "
+        f"appendix figures: {n_app}")
     if n_words > WORD_LIMIT:
         log(f"WARNING: word count {n_words} exceeds the {WORD_LIMIT} limit")
     log(f"done elapsed={time.time() - t0:.1f}s peak_rss={rss_str()} MB")
