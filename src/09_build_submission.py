@@ -1018,6 +1018,18 @@ def main():
     t0 = time.time()
 
     numbers = _load_numbers()
+
+    # Consistency guard: cross-check numbers.json's population/body3d blocks against the
+    # artifacts on disk BEFORE any figure render or HTML/MD write. Fires loudly on a stale
+    # population/body3d block (e.g. a one-year sample coexisting with fresh evaluate output).
+    import importlib.util
+    _guard_spec = importlib.util.spec_from_file_location(
+        "validate_numbers_consistency",
+        str(Path(__file__).resolve().parent / "validate_numbers_consistency.py"))
+    _guard = importlib.util.module_from_spec(_guard_spec)
+    _guard_spec.loader.exec_module(_guard)
+    _guard.validate(numbers, ART)
+
     _render_q1_baseline_figure()
     _render_q1_primary_figure()
     _render_body_models()
